@@ -36,7 +36,13 @@ export type DpdpErrorCode =
   | "nominee-not-found"
   | "data-access-unsupported"
   | "no-matching-rows"
-  | "inactivity-not-configured";
+  | "inactivity-not-configured"
+  | "guardian-required"
+  | "guardian-not-verified"
+  | "guardian-verification-failed"
+  | "age-status-locked"
+  | "not-a-ward"
+  | "reserved-evidence-key";
 
 /** Thrown for mistakes in how the library is called. Messages are for developers, not end users. */
 export class DpdpError extends Error {

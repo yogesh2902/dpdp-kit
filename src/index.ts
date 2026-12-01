@@ -26,8 +26,35 @@ export {
 } from "./breach.js";
 export { audit, hasErrors, isHighRisk, type Issue, type IssueLevel } from "./audit.js";
 export {
+  type AgeBasis,
+  type ChildHistoryEntry,
+  type ConsentCheck,
+  type ConsentDenial,
+  GUARDIAN_EVIDENCE,
+  GUARDIAN_METHODS,
+  type GuardianEvidence,
+  type GuardianKind,
+  type GuardianLink,
+  type GuardianMethod,
+  guardianOf,
+  type Guardians,
+  RESERVED_EVIDENCE_PREFIX,
+  RULE_10_METHODS,
+  RULE_11_METHODS,
+  type SetAgeInput,
+  type SubjectStatus,
+  type VerifyGuardianInput,
+  type VerifyGuardianResult,
+} from "./children.js";
+export {
   type Basis,
   type Category,
+  CHILD_EXEMPTIONS,
+  type ChildClass,
+  type ChildExemptItem,
+  type ChildPurpose,
+  type ChildrenConfig,
+  type ChildTracking,
   type DpdpConfig,
   defineConfig,
   type ErasedValue,
@@ -177,4 +204,4 @@ export {
 } from "./retention.js";
 export { type AccessSummary, type Acknowledgement, DEFAULT_RESPONSE_WITHIN, type RightsInfo } from "./rights.js";
 export { formatSafeguards, type Safeguard, type SafeguardStatus, safeguardsReport } from "./safeguards.js";
-export { type AgeStatus, type InactiveCursor, isSubjectStore, type Subject, type SubjectCounts, type SubjectStore, type SubjectWrite } from "./subjects.js";
+export { type AgeBasisCount, type AgeStatus, type InactiveCursor, isSubjectStore, type Subject, type SubjectCounts, type SubjectStore, type SubjectWrite } from "./subjects.js";

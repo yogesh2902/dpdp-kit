@@ -45,11 +45,17 @@ Without consent, the middleware responds:
 { "error": "consent_required", "purpose": "marketing_sms", "message": "…" }
 ```
 
-When the purpose is a Section 7(a) use the person [objected](../objections/) to, the body also has `"reason": "objected"`, and the message tells them they can change it in their privacy settings.
+with status `403`. The message is plain enough to show to people. When something other than missing consent is the reason, the body also has `reason`, from [`consent.check()`](../children/#what-a-childs-consent-record-allows):
 
-with status `403`. The message is plain enough to show to people. Pass `onDenied` to send your own response instead.
+| `reason` | When |
+|---|---|
+| `objected` | A Section 7(a) use the person [objected](../objections/) to |
+| `guardian-required` | With `children` set: a child's consent purpose that no checked parent or guardian has agreed to |
+| `child-barred` | With `children` set: a `tracking` purpose, which Section 9(3) bars for children |
 
-Legitimate-use purposes always pass, because they don't need consent.
+Pass `onDenied` to send your own response instead. It receives the reason as its last argument.
+
+Legitimate-use purposes pass unless the person objected, because they don't need consent.
 
 ## Log access to a route
 

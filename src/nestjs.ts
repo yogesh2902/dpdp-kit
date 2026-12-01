@@ -1,3 +1,4 @@
+import type { ConsentDenial } from "./children.js";
 import type { Dpdp } from "./dpdp.js";
 import { DpdpError } from "./errors.js";
 import { type AccessLogOptions, checkConsent, type GuardOptions, recordAccess } from "./guard.js";
@@ -40,7 +41,7 @@ export interface NestGuardOptions<Req> extends GuardOptions<Req>, RequestOption<
    * `(purpose) => new ForbiddenException(CONSENT_REQUIRED_BODY(purpose))`. Default: the guard
    * returns `false`, and NestJS answers 403 Forbidden.
    */
-  onDenied?: (purpose: string, request: Req) => Error;
+  onDenied?: (purpose: string, request: Req, reason: ConsentDenial) => Error;
 }
 
 /**
@@ -62,8 +63,9 @@ export function consentGuard<P extends string, Req = any>(dpdp: Dpdp<P>, purpose
   return {
     async canActivate(context) {
       const request = requestOf(context, options, "consentGuard");
-      if (await checkConsent(dpdp, purpose, options, request)) return true;
-      if (options.onDenied) throw options.onDenied(purpose, request);
+      const result = await checkConsent(dpdp, purpose, options, request);
+      if (result.allowed) return true;
+      if (options.onDenied) throw options.onDenied(purpose, request, result.reason);
       return false;
     },
   };

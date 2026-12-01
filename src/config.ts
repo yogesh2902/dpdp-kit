@@ -45,6 +45,55 @@ export interface PurposeDef {
   description?: string;
   /** For a legitimate-use purpose: the clause of Section 7 it relies on. `"7(a)"` purposes accept objections. */
   legitimateUse?: LegitimateUse;
+  /**
+   * What Section 9(3) bars for children: tracking, behavioural monitoring or targeted advertising.
+   * Set it on every purpose that does one of them. With `children` configured, the kit refuses
+   * such a purpose for a child, even with a parent's consent, unless `childExempt` applies.
+   * `false` says it does none of them.
+   */
+  tracking?: false | ChildTracking;
+  /**
+   * The Fourth Schedule item that exempts this purpose from Section 9(1) and 9(3) (Rule 12), and how
+   * you restrict the processing "to the extent necessary". See `CHILD_EXEMPTIONS`.
+   */
+  childExempt?: { item: ChildExemptItem; note: string };
+}
+
+/** What Section 9(3) bars for children. */
+export type ChildTracking = "tracking" | "behavioural-monitoring" | "targeted-advertising";
+
+/** A class of Data Fiduciary in Part A of the Fourth Schedule. */
+export type ChildClass = "A1" | "A2" | "A3" | "A4" | "A5";
+/** A purpose in Part B of the Fourth Schedule. */
+export type ChildPurpose = "B1" | "B2" | "B3" | "B4" | "B5" | "B6";
+/** An item of the Fourth Schedule: a class of Data Fiduciary (Part A) or a purpose (Part B). */
+export type ChildExemptItem = ChildClass | ChildPurpose;
+
+/**
+ * The Fourth Schedule (Rule 12): who, or what purpose, is exempt from Section 9(1) and 9(3).
+ * Each exemption is "restricted to the extent necessary".
+ */
+export const CHILD_EXEMPTIONS: Readonly<Record<ChildExemptItem, string>> = {
+  A1: "A clinical establishment, mental health establishment or healthcare professional, for health services to the child",
+  A2: "An allied healthcare professional, for a treatment or referral plan",
+  A3: "An educational institution, for tracking and behavioural monitoring in its educational activities or for the safety of its children",
+  A4: "A crèche or child day care centre, for tracking for the safety of the children in its care",
+  A5: "Transport hired by an educational institution, crèche or child day care centre, for tracking the location of children during travel",
+  B1: "Exercising a power or performing a function under a law, in the interests of the child",
+  B2: "Providing a subsidy, benefit, service, certificate, licence or permit under Section 7(b), in the interests of the child",
+  B3: "Creating a user account limited to communication by email",
+  B4: "Determining the child's real-time location, in the interests of their safety",
+  B5: "Ensuring that information likely to harm the child's well-being isn't accessible to them",
+  B6: "Confirming that the person isn't a child, or the due diligence of Rule 10 on a parent",
+};
+
+/** Children's data (Section 9, Rules 10 to 12). Setting it turns on age status and guardian consent. */
+export interface ChildrenConfig {
+  /**
+   * The Part A class of the Fourth Schedule you belong to, if any, e.g. `"A3"` for a school. Only
+   * that Part A item can be used in `childExempt`.
+   */
+  partA?: ChildClass;
 }
 
 /** Kind of personal data. Free text is allowed; these are the common ones. */
@@ -100,7 +149,10 @@ export interface PersonalField<P extends string = string> {
   label?: string;
   /** Every purpose this field is held for. When all of them end, the field must go. */
   purposes: readonly P[];
-  /** This field can tell you the person is under 18 (e.g. date of birth). Used from v0.3. */
+  /**
+   * This field can tell you the person is under 18 (e.g. date of birth). The audit asks for a
+   * `children` block when a config has one. Record what it tells you with `guardians.setAge()`.
+   */
   childSignal?: boolean;
   /**
    * How the field is protected at rest (Rule 6(1)(a)). The audit warns when a high-risk
@@ -295,6 +347,12 @@ export interface DpdpConfig<P extends string = string> {
    * for the Third Schedule classes. Needs a store with the `dpdp_subjects` table.
    */
   inactivity?: InactivityConfig<NoInfer<P>>;
+  /**
+   * Children's data (Section 9): when set, a child's consent purposes count only with a verified
+   * parent's grant, and purposes with `tracking` are refused for children. Needs a store that keeps
+   * `dpdp_subjects`. See `ChildrenConfig`.
+   */
+  children?: ChildrenConfig;
 }
 
 /** Purpose names of a config, e.g. `"account" | "marketing_sms"`. */

@@ -75,7 +75,39 @@ export interface SubjectStore {
   listInactive(filter: { before: string; warned: boolean; limit: number; after?: InactiveCursor }): Promise<Subject[]>;
   /** The people this guardian consents for, by id. */
   listWards(guardianId: string): Promise<Subject[]>;
+  /** Children (`ageStatus: "child"`) whose `adultOn` is on or before `on` (`YYYY-MM-DD`), by `adultOn`, then id. */
+  listComingOfAge(filter: { on: string; limit: number }): Promise<Subject[]>;
   countSubjects(): Promise<SubjectCounts>;
+  /** How many people have each age status and basis (`data.age.basis`, e.g. `"self-declared"`). For the evidence report. */
+  countAgeBases(): Promise<AgeBasisCount[]>;
+  /** People with a guardian whose latest check succeeded, by method (`data.guardian.verified.method`). */
+  countVerifiedGuardians(): Promise<Record<string, number>>;
+}
+
+/** Rows of `countVerifiedGuardians` from the database, as an object. */
+export const byMethod = (rows: ReadonlyArray<{ method?: unknown; count: unknown }>): Record<string, number> =>
+  Object.fromEntries(rows.filter((r) => typeof r.method === "string").map((r) => [r.method as string, Number(r.count)]).sort(([a], [b]) => (a! < b! ? -1 : 1)));
+
+/** One row of `countAgeBases`. A missing status or basis means none was recorded. */
+export interface AgeBasisCount {
+  ageStatus?: AgeStatus;
+  basis?: string;
+  count: number;
+}
+
+/** Rows of `countAgeBases` from the database, cleaned and in a stable order. */
+export function ageBases(rows: ReadonlyArray<{ ageStatus?: unknown; basis?: unknown; count: unknown }>): AgeBasisCount[] {
+  return rows
+    .map((r) => ({
+      ...(typeof r.ageStatus === "string" ? { ageStatus: r.ageStatus as AgeStatus } : {}),
+      ...(typeof r.basis === "string" ? { basis: r.basis } : {}),
+      count: Number(r.count),
+    }))
+    .sort((a, b) => {
+      const x = `${a.ageStatus ?? ""}\u0000${a.basis ?? ""}`;
+      const y = `${b.ageStatus ?? ""}\u0000${b.basis ?? ""}`;
+      return x < y ? -1 : x > y ? 1 : 0;
+    });
 }
 
 export function isSubjectStore(store: object): store is SubjectStore {
@@ -86,6 +118,13 @@ export function isSubjectStore(store: object): store is SubjectStore {
 /** Whether a warning recorded on this row still counts: given after their last activity. */
 export const warnedSinceActive = (s: Pick<Subject, "warnedAt" | "lastActiveAt">): boolean =>
   s.warnedAt !== undefined && (s.lastActiveAt === undefined || Date.parse(s.warnedAt) > Date.parse(s.lastActiveAt));
+
+/** Sort order of `listComingOfAge`: earliest `adultOn` first, then by id. */
+export function byAdultOn(a: Subject, b: Subject): number {
+  const x = `${a.adultOn ?? ""}\u0000${a.subjectId}`;
+  const y = `${b.adultOn ?? ""}\u0000${b.subjectId}`;
+  return x < y ? -1 : x > y ? 1 : 0;
+}
 
 /** Sort order of `listInactive`: least recently active first, then by id. */
 export function byActivity(a: Subject, b: Subject): number {

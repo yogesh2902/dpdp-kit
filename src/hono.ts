@@ -1,3 +1,4 @@
+import type { ConsentDenial } from "./children.js";
 import type { Dpdp } from "./dpdp.js";
 import { type ApiOptions, handleWeb } from "./http.js";
 import { type AccessLogOptions, checkConsent, consentDeniedBody, type GuardOptions, recordAccess } from "./guard.js";
@@ -9,7 +10,7 @@ interface ContextLike {
 
 export interface HonoGuardOptions<C> extends GuardOptions<C> {
   /** Return your own response when consent is missing. Default: 403 with a JSON body. */
-  onDenied?: (c: C, purpose: string) => Response | Promise<Response>;
+  onDenied?: (c: C, purpose: string, reason: ConsentDenial) => Response | Promise<Response>;
 }
 
 /**
@@ -26,9 +27,10 @@ export function requireConsent<P extends string, C extends ContextLike = any>(
   options: HonoGuardOptions<C>,
 ) {
   return async (c: C, next: () => Promise<void>): Promise<Response | void> => {
-    if (await checkConsent(dpdp, purpose, options, c)) return next();
-    if (options.onDenied) return options.onDenied(c, purpose);
-    return c.json(consentDeniedBody(dpdp, purpose), 403);
+    const result = await checkConsent(dpdp, purpose, options, c);
+    if (result.allowed) return next();
+    if (options.onDenied) return options.onDenied(c, purpose, result.reason);
+    return c.json(consentDeniedBody(dpdp, purpose, result.reason), 403);
   };
 }
 

@@ -3,7 +3,7 @@
 import type { AccessFinding, AccessFindingKind } from "./access.js";
 import { audit, type Issue } from "./audit.js";
 import type { BreachStatus } from "./breach.js";
-import type { DpdpConfig, FiduciaryDef, LegalHold, Retention } from "./config.js";
+import { CHILD_EXEMPTIONS, type DpdpConfig, type FiduciaryDef, type LegalHold, type Retention } from "./config.js";
 import type { InactivityEvidence } from "./inactivity.js";
 import type { NoticeKind } from "./notice.js";
 import type { NoticeLanguage } from "./languages.js";
@@ -11,6 +11,37 @@ import type { RequestStatus, RequestType, RightsRequest } from "./records.js";
 import { type RightsInfo, rightsInfo } from "./rights.js";
 import { type Safeguard, safeguardsReport } from "./safeguards.js";
 import type { ConsentStats, TaskCounts } from "./stats.js";
+import type { AgeBasisCount } from "./subjects.js";
+
+/** Children's data (Section 9): what the config declares and, with records, how many people are which. */
+export interface ChildrenEvidence {
+  partA?: string;
+  /** Purposes exempt under the Fourth Schedule, and how they're limited. */
+  exemptions: Array<{ purpose: string; item: string; description: string; note?: string }>;
+  /** Purposes refused for children (Section 9(3)). */
+  barred: Array<{ purpose: string; tracking: string }>;
+  people?:
+    | {
+        adult: number;
+        child: number;
+        guardedAdult: number;
+        unknown: number;
+        /** Adults whose only basis is their own word. */
+        selfDeclaredAdults: number;
+        bases: AgeBasisCount[];
+        /** Linked guardians whose latest check succeeded, by method. */
+        verifiedGuardians: Record<string, number>;
+      }
+    | Unavailable;
+  /** What dpdp-kit can't check, for a person to review. */
+  checklist: string[];
+}
+
+/** Section 9(2) can't be checked in code: it stays on the checklist. */
+export const CHILDREN_CHECKLIST = [
+  "Section 9(2): no processing likely to have a detrimental effect on a child's well-being. Review each purpose children can reach, and record the review.",
+  "Rule 10: the check shows the person is an identifiable adult. It doesn't show they are the child's parent; keep how you decide that in your own process.",
+];
 
 /** A part of the report the store couldn't provide, and why. */
 export interface Unavailable {
@@ -56,6 +87,8 @@ export interface EvidenceReport {
   breaches?: BreachStatus[] | Unavailable;
   /** With `config.inactivity`: warnings and erasure after inactivity (Rule 8(1)–(2)). */
   inactivity?: InactivityEvidence;
+  /** With `config.children`. */
+  children?: ChildrenEvidence;
   /** What needs attention, in plain words. Empty when nothing does. */
   gaps: string[];
 }
@@ -94,10 +127,28 @@ export function staticEvidence(config: DpdpConfig<string>, generatedAt = new Dat
     audit: audit(config),
     safeguards: safeguardsReport(config),
     rights: rightsInfo(config),
+    ...(config.children ? { children: childrenEvidence(config) } : {}),
     gaps: [],
   };
   report.gaps = gapsOf(report);
   return report;
+}
+
+function childrenEvidence(config: DpdpConfig<string>): ChildrenEvidence {
+  const purposes = Object.entries(config.purposes);
+  return {
+    ...(config.children?.partA ? { partA: config.children.partA } : {}),
+    exemptions: purposes
+      .filter(([, d]) => d.childExempt)
+      .map(([purpose, d]) => ({
+        purpose,
+        item: d.childExempt!.item,
+        description: CHILD_EXEMPTIONS[d.childExempt!.item] ?? "",
+        ...(d.childExempt!.note ? { note: d.childExempt!.note } : {}),
+      })),
+    barred: purposes.filter(([, d]) => d.tracking && !d.childExempt).map(([purpose, d]) => ({ purpose, tracking: d.tracking as string })),
+    checklist: [...CHILDREN_CHECKLIST],
+  };
 }
 
 export function requestStats(requests: readonly RightsRequest[], from: string, to: string, now: string): RequestStats {
@@ -313,6 +364,36 @@ export function formatEvidence(r: EvidenceReport): string {
         `- Warned since their last activity: ${i.warningsSent}`,
         `- Erasure scheduled: ${i.erasureScheduled}`,
       ].join("\n"),
+    );
+  }
+
+  if (r.children) {
+    const c = r.children;
+    const p = c.people;
+    section(
+      "Children (Section 9, Rules 10 to 12)",
+      [
+        `- Part A class of the Fourth Schedule: ${c.partA ?? "none"}`,
+        `- Refused for children (Section 9(3)): ${c.barred.map((b) => `${b.purpose} (${b.tracking})`).join(", ") || "none"}`,
+        "",
+        c.exemptions.length
+          ? table(["Purpose", "Fourth Schedule", "Limited to"], c.exemptions.map((e) => [e.purpose, `${e.item}: ${e.description}`, e.note ?? "not recorded"]))
+          : "No purposes exempt under the Fourth Schedule.",
+        "",
+        p === undefined
+          ? ""
+          : isUnavailable(p)
+            ? unavailable(p)
+            : [
+                `- People by age status: adult ${p.adult} (of which self-declared ${p.selfDeclaredAdults}), child ${p.child}, guarded adult ${p.guardedAdult}, not recorded ${p.unknown}`,
+                `- Guardians verified, by method: ${counts(p.verifiedGuardians)}`,
+              ].join("\n"),
+        "",
+        "To review:",
+        ...c.checklist.map((x) => `- ${x}`),
+      ]
+        .join("\n")
+        .replace(/\n{3,}/g, "\n\n"),
     );
   }
 

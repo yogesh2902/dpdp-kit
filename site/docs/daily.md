@@ -13,6 +13,7 @@ const report = await dpdp.daily();
 //   review: { findings: [...] },            // yesterday's access, reviewed (Rule 6(1)(c))
 //   overdueRequests: [...],                 // rights requests past their due date (Rule 14)
 //   inactivity: { warningsDue, scheduled }, // with config.inactivity (Rule 8(1)–(2))
+//   children: { cameOfAge: [...] },          // with config.children: children who turned 18 (Section 9)
 //   skipped: [],
 // }
 ```

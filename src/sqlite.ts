@@ -50,7 +50,7 @@ import {
 } from "./sql-rows.js";
 import { type StatsStore, statsFromRows, taskCountsFromRows } from "./stats.js";
 import type { DpdpStore } from "./store.js";
-import type { SubjectStore, SubjectWrite } from "./subjects.js";
+import { ageBases, byMethod, type SubjectStore, type SubjectWrite } from "./subjects.js";
 
 /**
  * dpdp-kit's tables for SQLite: the same tables as `DPDP_DDL`, with timestamps and JSON as text.
@@ -376,6 +376,22 @@ export function sqliteStore(db: SqliteDatabase): DpdpStore & AccessLogStore & Br
     async listWards(guardianId) {
       const rows = await query(`SELECT ${select(SUBJECT_COLUMNS)} FROM dpdp_subjects WHERE guardian_id = $1 ORDER BY subject_id ASC`, [guardianId]);
       return rows.map(subjectFromRow);
+    },
+    async listComingOfAge(filter) {
+      const rows = await query(
+        `SELECT ${select(SUBJECT_COLUMNS)} FROM dpdp_subjects WHERE age_status = 'child' AND adult_on <= $1 ORDER BY adult_on ASC, subject_id ASC LIMIT $2`,
+        [filter.on, filter.limit],
+      );
+      return rows.map(subjectFromRow);
+    },
+    async countVerifiedGuardians() {
+      const method = `json_extract(data, '$.guardian.verified.method')`;
+      const rows = await query(`SELECT ${method} AS method, count(*) AS n FROM dpdp_subjects WHERE guardian_id IS NOT NULL AND ${method} IS NOT NULL GROUP BY 1`);
+      return byMethod(rows.map((r) => ({ method: r.method, count: r.n })));
+    },
+    async countAgeBases() {
+      const rows = await query(`SELECT age_status, json_extract(data, '$.age.basis') AS basis, count(*) AS n FROM dpdp_subjects GROUP BY 1, 2`);
+      return ageBases(rows.map((r) => ({ ageStatus: r.age_status, basis: r.basis, count: r.n })));
     },
     async countSubjects() {
       const [r] = await query(SUBJECT_COUNTS_SQL);

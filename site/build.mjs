@@ -14,7 +14,7 @@ const pkg = JSON.parse(readFileSync(join(here, "../package.json"), "utf8"));
 
 const NAV = [
   { group: "Getting started", pages: ["index", "quick-start"] },
-  { group: "Guides", pages: ["config", "audit", "notices", "consent", "objections", "erasure", "inactivity", "rights", "security", "breaches", "transfers", "guards", "http", "client", "react", "react-native", "events", "daily", "evidence", "storage"] },
+  { group: "Guides", pages: ["config", "audit", "notices", "consent", "objections", "erasure", "inactivity", "rights", "security", "breaches", "transfers", "children", "guards", "http", "client", "react", "react-native", "events", "daily", "evidence", "storage"] },
   { group: "Reference", pages: ["responsibility", "law", "roadmap"] },
 ];
 

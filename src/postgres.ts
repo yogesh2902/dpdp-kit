@@ -40,7 +40,7 @@ import {
   taskValues,
 } from "./sql-rows.js";
 import type { DpdpStore } from "./store.js";
-import type { SubjectStore } from "./subjects.js";
+import { ageBases, byMethod, type SubjectStore } from "./subjects.js";
 
 export { isUniqueViolation } from "./sql-rows.js";
 
@@ -353,6 +353,26 @@ export function postgresStore(query: SqlQuery): DpdpStore & AccessLogStore & Bre
     async listWards(guardianId) {
       const rows = await query(`SELECT ${SUBJECT_SELECT} FROM dpdp_subjects WHERE guardian_id = $1::text ORDER BY subject_id ASC`, [guardianId]);
       return rows.map(subjectFromRow);
+    },
+    async listComingOfAge(filter) {
+      const rows = await query(
+        `SELECT ${SUBJECT_SELECT} FROM dpdp_subjects WHERE age_status = 'child' AND adult_on <= $1::text
+         ORDER BY adult_on ASC, subject_id ASC LIMIT $2::int`,
+        [filter.on, filter.limit],
+      );
+      return rows.map(subjectFromRow);
+    },
+    async countVerifiedGuardians() {
+      const rows = await query(
+        `SELECT data->'guardian'->'verified'->>'method' AS method, count(*) AS n FROM dpdp_subjects
+         WHERE guardian_id IS NOT NULL AND data->'guardian'->'verified'->>'method' IS NOT NULL GROUP BY 1`,
+        [],
+      );
+      return byMethod(rows.map((r) => ({ method: r.method, count: r.n })));
+    },
+    async countAgeBases() {
+      const rows = await query(`SELECT age_status, data->'age'->>'basis' AS basis, count(*) AS n FROM dpdp_subjects GROUP BY 1, 2`, []);
+      return ageBases(rows.map((r) => ({ ageStatus: r.age_status, basis: r.basis, count: r.n })));
     },
     async countSubjects() {
       const [r] = await query(

@@ -1,3 +1,4 @@
+import type { ConsentDenial } from "./children.js";
 import type { Dpdp } from "./dpdp.js";
 import { type ApiOptions, bodyOrResponse, channelOf, DEFAULT_BODY_LIMIT, handle, httpOptions, isApiRoute } from "./http.js";
 import { type AccessLogOptions, checkConsent, consentDeniedBody, type GuardOptions, recordAccess } from "./guard.js";
@@ -9,8 +10,8 @@ interface ResponseLike {
 type Next = (err?: unknown) => void;
 
 export interface ExpressGuardOptions<Req, Res> extends GuardOptions<Req> {
-  /** Send your own response when consent is missing. Default: 403 with a JSON body. */
-  onDenied?: (req: Req, res: Res, purpose: string) => void;
+  /** Send your own response when consent is missing. Default: 403 with a JSON body. `reason` is from `consent.check()`. */
+  onDenied?: (req: Req, res: Res, purpose: string, reason: ConsentDenial) => void;
 }
 
 /**
@@ -28,10 +29,10 @@ export function requireConsent<P extends string, Req = any, Res extends Response
 ) {
   return (req: Req, res: Res, next: Next): void => {
     checkConsent(dpdp, purpose, options, req).then(
-      (ok) => {
-        if (ok) return next();
-        if (options.onDenied) return options.onDenied(req, res, purpose);
-        res.status(403).json(consentDeniedBody(dpdp, purpose));
+      (result) => {
+        if (result.allowed) return next();
+        if (options.onDenied) return options.onDenied(req, res, purpose, result.reason);
+        res.status(403).json(consentDeniedBody(dpdp, purpose, result.reason));
       },
       (err) => next(err),
     );

@@ -1,4 +1,4 @@
-import { type DpdpConfig, LEGITIMATE_USES, type Retention } from "./config.js";
+import { CHILD_EXEMPTIONS, type DpdpConfig, LEGITIMATE_USES, type Retention } from "./config.js";
 import { type Duration, durationMs, isDuration } from "./duration.js";
 import { isNoticeLanguage } from "./languages.js";
 import { ENGLISH_WORDING, type NoticeWording, REQUIRED_PLACEHOLDERS } from "./notice.js";
@@ -65,7 +65,15 @@ export interface Issue {
     | "inactivity-period-too-long"
     | "inactivity-warning-too-short"
     | "inactivity-warning-too-long"
-    | "inactivity-keep-empty";
+    | "inactivity-keep-empty"
+    // Section 9 and the Fourth Schedule: children's data
+    | "children-config-missing"
+    | "child-tracking-undeclared"
+    | "child-exemption-note-missing"
+    | "child-legitimate-use"
+    | "child-exemption-class-mismatch"
+    | "invalid-child-exemption"
+    | "invalid-tracking";
   /** Where in the config (`data.users.fields.phone`), or in the schema (`schema.users.phone`). */
   path: string;
   message: string;
@@ -346,8 +354,99 @@ export function audit(config: DpdpConfig<string>): Issue[] {
   checkTransfers(config, issues);
   checkNotice(config, issues);
   checkInactivity(config, issues);
+  checkChildren(config, issues);
 
   return issues;
+}
+
+/** Field names that say a person's age: dates of birth and ages. */
+const AGE_MATCHES = new Set(["date of birth", "birth date", "birthdate", "birthday", "dob", "age"]);
+/** Field names of advertising identifiers. */
+const AD_ID_MATCHES = new Set(["advertising id", "gaid", "idfa"]);
+const TRACKING = ["tracking", "behavioural-monitoring", "targeted-advertising"];
+const PART_A = ["A1", "A2", "A3", "A4", "A5"];
+
+/** Section 9, Rules 10 to 12 and the Fourth Schedule. */
+function checkChildren(config: DpdpConfig<string>, issues: Issue[]) {
+  const children = config.children as { partA?: unknown } | undefined;
+  const fields = Object.entries(config.data ?? {}).flatMap(([key, table]) => Object.entries(table.fields ?? {}).map(([field, def]) => ({ key, field, def })));
+
+  if (!children) {
+    const signal = fields.find((f) => f.def.childSignal || AGE_MATCHES.has(guessPersonal(f.field)?.matched ?? ""));
+    if (signal) {
+      issues.push({
+        level: "warning",
+        code: "children-config-missing",
+        path: "children",
+        message: `data.${signal.key}.fields.${signal.field} can tell you a person is under 18. Section 9 requires a parent's verifiable consent before processing a child's data, and bars tracking and targeted advertising directed at children. Add children: {} to the config, and mark purposes that track with tracking.`,
+        since: "0.7",
+      });
+    }
+  } else if (children.partA !== undefined && !PART_A.includes(children.partA as string)) {
+    issues.push({ level: "error", code: "invalid-child-exemption", path: "children.partA", message: `partA must be one of ${PART_A.join(", ")}: your class in Part A of the Fourth Schedule.` });
+  }
+
+  for (const [name, def] of Object.entries(config.purposes ?? {})) {
+    const path = `purposes.${name}`;
+    const tracking = def.tracking as unknown;
+    if (tracking !== undefined && tracking !== false && !TRACKING.includes(tracking as string)) {
+      issues.push({ level: "error", code: "invalid-tracking", path: `${path}.tracking`, message: `tracking must be false or one of ${TRACKING.join(", ")}.` });
+    }
+    const exempt = def.childExempt as { item?: unknown; note?: unknown } | undefined;
+    if (exempt !== undefined) {
+      const item = exempt?.item as string;
+      if (!exempt || typeof item !== "string" || !Object.hasOwn(CHILD_EXEMPTIONS, item)) {
+        issues.push({
+          level: "error",
+          code: "invalid-child-exemption",
+          path: `${path}.childExempt.item`,
+          message: `item must be an item of the Fourth Schedule: A1 to A5 (classes of Data Fiduciary) or B1 to B6 (purposes).`,
+        });
+      } else {
+        if (PART_A.includes(item) && children?.partA !== item) {
+          issues.push({
+            level: "error",
+            code: "child-exemption-class-mismatch",
+            path: `${path}.childExempt.item`,
+            message: `${item} exempts a class of Data Fiduciary: ${CHILD_EXEMPTIONS[item as "A1"]}. Use it only if you are one, and say so with children: { partA: "${item}" }.`,
+          });
+        }
+        if (typeof exempt.note !== "string" || !exempt.note.trim()) {
+          issues.push({
+            level: "warning",
+            code: "child-exemption-note-missing",
+            path: `${path}.childExempt.note`,
+            message: `The Fourth Schedule exempts ${item} only "to the extent necessary". Say in a sentence how you limit the processing, e.g. "Location only during the school run, kept 24 hours".`,
+            since: "0.7",
+          });
+        }
+      }
+    }
+    if (!children || exempt !== undefined) continue;
+    if (tracking === undefined) {
+      const tracked = fields.find(
+        (f) => f.def.purposes?.includes(name) && (f.def.category === "behavioural" || AD_ID_MATCHES.has(guessPersonal(f.field)?.matched ?? "")),
+      );
+      if (tracked) {
+        issues.push({
+          level: "warning",
+          code: "child-tracking-undeclared",
+          path: `${path}.tracking`,
+          message: `${name} holds data.${tracked.key}.fields.${tracked.field}, which looks like behavioural data or an advertising identifier. Section 9(3) bars tracking, behavioural monitoring and targeted advertising directed at children: set tracking to what this purpose does, or false if it does none of them.`,
+          since: "0.7",
+        });
+      }
+    }
+    if (def.basis === "legitimate-use") {
+      issues.push({
+        level: "warning",
+        code: "child-legitimate-use",
+        path: path,
+        message: `dpdp-kit doesn't ask a parent's consent for a legitimate use, but Section 9(1) asks for it "before processing any personal data of a child". If ${name} can apply to children, check that a Fourth Schedule item covers it (then set childExempt), or make it a consent purpose.`,
+        since: "0.7",
+      });
+    }
+  }
 }
 
 /** Each field's `erase` setting must be "null", "redact" or { value }. */

@@ -1,3 +1,4 @@
+import type { ConsentDenial } from "./children.js";
 import type { Dpdp } from "./dpdp.js";
 import { type AccessLogOptions, checkConsent, consentDeniedBody, type GuardOptions, recordAccess } from "./guard.js";
 
@@ -10,7 +11,7 @@ interface ReplyLike {
 
 export interface FastifyGuardOptions<Req, Reply> extends GuardOptions<Req> {
   /** Send your own reply when consent is missing. Default (and if it sends nothing): 403 with a JSON body. */
-  onDenied?: (request: Req, reply: Reply, purpose: string) => unknown;
+  onDenied?: (request: Req, reply: Reply, purpose: string, reason: ConsentDenial) => unknown;
 }
 
 /**
@@ -27,10 +28,11 @@ export function requireConsent<P extends string, Req = any, Reply = any>(
   options: FastifyGuardOptions<Req, Reply>,
 ) {
   return async (request: Req, reply: ReplyLike): Promise<unknown> => {
-    if (await checkConsent(dpdp, purpose, options, request)) return undefined;
-    if (options.onDenied) await options.onDenied(request, reply as Reply, purpose);
+    const result = await checkConsent(dpdp, purpose, options, request);
+    if (result.allowed) return undefined;
+    if (options.onDenied) await options.onDenied(request, reply as Reply, purpose, result.reason);
     // Without a reply the request would hang, so fall back to the default 403.
-    if (!reply.sent) reply.code(403).send(consentDeniedBody(dpdp, purpose));
+    if (!reply.sent) reply.code(403).send(consentDeniedBody(dpdp, purpose, result.reason));
     return reply;
   };
 }

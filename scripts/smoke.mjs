@@ -56,6 +56,22 @@ await import("dpdp-kit/hono");
   const css = createRequire(import.meta.url).resolve("dpdp-kit/react/styles.css");
   if (!css.endsWith("dist/react.css")) fail(`dpdp-kit/react/styles.css resolves to ${css}`);
 }
+{
+  // Children: only a checked guardian's consent counts, from the built package.
+  const { guardianOf } = await import("dpdp-kit");
+  const dpdp = createDpdp({
+    config: defineConfig({ fiduciary: { name: "S" }, purposes: { a: { basis: "consent", retain: "while-active", tracking: false } }, data: {}, children: {} }),
+    store: memoryStore(),
+    verifyGuardian: () => ({ ok: true, method: "held-records" }),
+  });
+  await dpdp.guardians.setAge("kid", { status: "child", basis: "self-declared" });
+  await dpdp.consent.grant("kid", ["a"]);
+  if ((await dpdp.consent.check("kid", "a")).reason !== "guardian-required") fail("children: a child's own grant counted");
+  await dpdp.guardians.link("kid", "mum", { kind: "parent" });
+  await dpdp.guardians.verify("kid", {});
+  const event = await dpdp.consent.grant("kid", ["a"], { guardian: "mum" });
+  if (!(await dpdp.consent.has("kid", "a")) || guardianOf(event)?.guardianId !== "mum") fail("children: guardian consent");
+}
 await import("dpdp-kit/fastify");
 await import("dpdp-kit/nestjs");
 await import("dpdp-kit/schedule");

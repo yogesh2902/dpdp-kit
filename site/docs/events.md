@@ -29,6 +29,10 @@ off(); // stop listening
 | `access.logged` | `access.log()` saved, including a refused out-of-purpose read | `{ entries }` |
 | `inactivity.scheduled` | `daily()` scheduled erasure for a person inactive for the period, after their warning | `{ subjectId, warnedAt, plan, tasks }` |
 | `inactivity.cancelled` | the person came back after that, so tasks that hadn't run were cancelled | `{ subjectId, cancelled }` |
+| `subject.age-set` | `guardians.setAge()` saved | `{ subject, previous? }` |
+| `guardian.linked` | `guardians.link()` saved a new link | `{ ward }` |
+| `guardian.verified` | `guardians.verify()` succeeded | `{ ward }` |
+| `subject.came-of-age` | `daily()` recorded a child as an adult on their `adultOn` | `{ subject, guardianId? }` |
 
 Listeners are typed: the payload matches the event name.
 

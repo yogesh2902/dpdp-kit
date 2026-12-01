@@ -58,11 +58,19 @@ Each duty is marked:
 | Run a grievance mechanism and answer within 90 days | Sections 8(10), 13, Rule 14(3) | Shared | Grievances as requests with 90-day due dates; `daily()` lists the overdue ones. | Runs the channel and writes the answers. |
 | Access, correction and erasure on request, and nominations | Sections 11, 12, 14, Rule 14 | Shared | Rights requests with due dates and acknowledgements; `summary()` lists what is held; `erase()` schedules the erasure; from 0.5, `correct()` writes corrections, `nominate()` keeps nominees, `verifyIdentity()` records the identity check and can be required, and `rights.how` holds what Rule 14(1) asks you to publish. | Checks the person's identity, decides each request, and publishes how to make one on the website or app. |
 
+## Children
+
+| Duty | Law | Who | dpdp-kit does | Your company does |
+|---|---|---|---|---|
+| Get the verifiable consent of a parent or lawful guardian before processing a child's data | Section 9(1), Rules 10, 11 | Shared | From 0.7: records each person's age status and guardian, calls your check of the guardian and records the method and result, and counts only a checked guardian's consent for a child. See [Children](../children/). | Asks each person's age, writes the check (for example with DigiLocker), and decides how it accepts that someone is the parent: Rule 10 checks only that they are an identifiable adult. |
+| No tracking, behavioural monitoring or targeted advertising directed at children | Section 9(3) | Shared | From 0.7: refuses purposes marked `tracking` for children, in `has()` and the guards; the audit warns about behavioural data without `tracking`. | Marks each purpose honestly, and keeps tracking out of code paths the guards don't cover. |
+| No processing likely to harm a child's well-being | Section 9(2) | Yours | Lists it in the evidence report as a check for a person to make. | Reviews each purpose children can reach. |
+| Use an exemption only to the extent necessary | Rule 12, Fourth Schedule | Shared | `childExempt` records the item and how it's limited; the audit checks Part A items against your class. | Decides whether an exemption applies, and limits the processing to it. |
+
 ## Not covered yet
 
 | Duty | Law | Who | Your company does | Planned |
 |---|---|---|---|---|
-| Verifiable consent of a parent or guardian; no tracking, behavioural monitoring or targeted advertising directed at children | Section 9, Rules 10, 11 | Yours | Builds age checks and guardian consent. | Later |
 | Extra duties of a Significant Data Fiduciary: a DPO based in India, an independent data auditor, periodic Data Protection Impact Assessments | Section 10, Rule 13 | Yours | Only if the government notifies the company as one. dpdp-kit's records, access logs and the [evidence report](../evidence/) can serve as evidence for the audit. | Not planned |
 | Consent Managers | Sections 6(7)–6(9), Rule 4 | Yours | Integrates with a registered Consent Manager if it uses one. | Later |
 

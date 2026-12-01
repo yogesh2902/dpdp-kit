@@ -1,4 +1,5 @@
 import type { AccessAction } from "./access.js";
+import type { ConsentCheck, ConsentDenial } from "./children.js";
 import type { Dpdp } from "./dpdp.js";
 import { DpdpError } from "./errors.js";
 
@@ -7,40 +8,47 @@ export interface GuardOptions<Ctx> {
   subject: (ctx: Ctx) => string | null | undefined | Promise<string | null | undefined>;
 }
 
+const DENIED_MESSAGES = {
+  objected: "You've asked us not to use your data for this. You can change that in your privacy settings.",
+  "guardian-required": "Your parent or guardian needs to agree to this for you.",
+  "child-barred": "This isn't available to children.",
+} as const;
+
 /**
- * Body sent when consent is missing, or (with `reason: "objected"`) when the person objected to a
- * Section 7(a) use. Safe to show to end users.
+ * Body sent when consent is missing. With a reason, says why instead: `"objected"` when the person
+ * objected to a Section 7(a) use, `"guardian-required"` when a child's parent or guardian hasn't
+ * agreed, `"child-barred"` for tracking or targeted advertising, which Section 9(3) bars for
+ * children. Safe to show to end users.
  */
-export const CONSENT_REQUIRED_BODY = (purpose: string, reason?: "objected") =>
-  reason === "objected"
-    ? {
-        error: "consent_required" as const,
-        purpose,
-        reason,
-        message: "You've asked us not to use your data for this. You can change that in your privacy settings.",
-      }
+export const CONSENT_REQUIRED_BODY = (purpose: string, reason?: Exclude<ConsentDenial, "not-granted">) =>
+  reason !== undefined && reason in DENIED_MESSAGES
+    ? { error: "consent_required" as const, purpose, reason, message: DENIED_MESSAGES[reason] }
     : {
         error: "consent_required" as const,
         purpose,
         message: "You haven't agreed to this yet. You can turn it on in your privacy settings.",
       };
 
-/** The body for a refused request: says "objected" for a Section 7(a) purpose, since consent isn't what's missing. */
-export function consentDeniedBody<P extends string>(dpdp: Dpdp<P>, purpose: P) {
+/**
+ * The body for a refused request, from `consent.check()`'s reason. Without one, says "objected" for
+ * a Section 7(a) purpose, since consent isn't what's missing.
+ */
+export function consentDeniedBody<P extends string>(dpdp: Dpdp<P>, purpose: P, reason?: ConsentDenial) {
+  if (reason !== undefined) return CONSENT_REQUIRED_BODY(purpose, reason === "not-granted" ? undefined : reason);
   const def = dpdp.config.purposes[purpose];
   return CONSENT_REQUIRED_BODY(purpose, def?.basis === "legitimate-use" ? "objected" : undefined);
 }
 
-/** Shared by the Express and Hono middleware. */
+/** Shared by the framework guards. Nobody signed in is refused as `"not-granted"`. */
 export async function checkConsent<P extends string, Ctx>(
   dpdp: Dpdp<P>,
   purpose: P,
   options: GuardOptions<Ctx>,
   ctx: Ctx,
-): Promise<boolean> {
+): Promise<ConsentCheck> {
   const subjectId = await options.subject(ctx);
-  if (!subjectId) return false;
-  return dpdp.consent.has(subjectId, purpose);
+  if (!subjectId) return { allowed: false, reason: "not-granted" };
+  return dpdp.consent.check(subjectId, purpose);
 }
 
 type Maybe<T> = T | null | undefined;

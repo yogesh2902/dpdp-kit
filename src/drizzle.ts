@@ -488,6 +488,9 @@ export function drizzleStore(db: AnyPgDatabase): DpdpStore & AccessLogStore & Br
     touchSubject: pg.touchSubject,
     listInactive: pg.listInactive,
     listWards: pg.listWards,
+    listComingOfAge: pg.listComingOfAge,
+    countAgeBases: pg.countAgeBases,
+    countVerifiedGuardians: pg.countVerifiedGuardians,
     countSubjects: pg.countSubjects,
 
     async insertAccess(entries) {

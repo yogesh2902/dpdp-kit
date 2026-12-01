@@ -11,7 +11,7 @@ import type { ConsentStats, StatsStore, TaskCounts } from "./stats.js";
 import type { ErasureTask, RightsRequest } from "./records.js";
 import type { Schema, SchemaColumn, SchemaTable } from "./schema-check.js";
 import type { ConsentAction, ConsentEvent, DpdpStore } from "./store.js";
-import type { Subject, SubjectCounts, SubjectStore } from "./subjects.js";
+import { ageBases, byMethod, type Subject, type SubjectCounts, type SubjectStore } from "./subjects.js";
 
 type Doc = Record<string, any>;
 
@@ -465,6 +465,27 @@ export function mongoStore(source: MongoDbSource): DpdpStore & AccessLogStore & 
     },
     async listWards(guardianId) {
       return (await (await col("subjects")).find({ guardianId }, { sort: { _id: 1 } }).toArray()).map(subjectFromDoc);
+    },
+    async listComingOfAge(filter) {
+      const docs = await (await col("subjects"))
+        .find({ ageStatus: "child", adultOn: { $lte: filter.on } }, { sort: { adultOn: 1, _id: 1 }, limit: filter.limit })
+        .toArray();
+      return docs.map(subjectFromDoc);
+    },
+    async countVerifiedGuardians() {
+      const docs = await (await col("subjects"))
+        .aggregate([
+          { $match: { guardianId: { $type: "string" }, "data.guardian.verified.method": { $type: "string" } } },
+          { $group: { _id: "$data.guardian.verified.method", n: { $sum: 1 } } },
+        ])
+        .toArray();
+      return byMethod(docs.map((d) => ({ method: d._id, count: d.n })));
+    },
+    async countAgeBases() {
+      const docs = await (await col("subjects"))
+        .aggregate([{ $group: { _id: { s: "$ageStatus", b: "$data.age.basis" }, n: { $sum: 1 } } }])
+        .toArray();
+      return ageBases(docs.map((d) => ({ ageStatus: d._id?.s, basis: d._id?.b, count: d.n })));
     },
     async countSubjects() {
       const count = (status: string) => ({ $sum: { $cond: [{ $eq: [{ $ifNull: ["$ageStatus", null] }, status] }, 1, 0] } });

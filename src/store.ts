@@ -5,7 +5,7 @@ import type { NoticeLanguage } from "./languages.js";
 import type { NoticeStore, SavedNotice } from "./notice.js";
 import { type StatsStore, statsFromEvents } from "./stats.js";
 import { type ErasureTask, isRunnable, type RequestStore, type RightsRequest, type TaskStore } from "./records.js";
-import { byActivity, type Subject, type SubjectStore, warnedSinceActive } from "./subjects.js";
+import { ageBases, byActivity, byMethod, byAdultOn, type Subject, type SubjectStore, warnedSinceActive } from "./subjects.js";
 
 /**
  * - `grant` / `withdraw`: consent for consent purposes (Section 6).
@@ -127,6 +127,32 @@ export function memoryStore(): DpdpStore &
         .filter((s) => s.guardianId === guardianId)
         .sort((a, b) => (a.subjectId < b.subjectId ? -1 : a.subjectId > b.subjectId ? 1 : 0))
         .map((s) => structuredClone(s));
+    },
+    async listComingOfAge(filter) {
+      return [...subjects.values()]
+        .filter((s) => s.ageStatus === "child" && s.adultOn !== undefined && s.adultOn <= filter.on)
+        .sort(byAdultOn)
+        .slice(0, filter.limit)
+        .map((s) => structuredClone(s));
+    },
+    async countVerifiedGuardians() {
+      const counts: Record<string, number> = {};
+      for (const s of subjects.values()) {
+        const method = (s.data.guardian as { verified?: { method?: unknown } } | undefined)?.verified?.method;
+        if (s.guardianId !== undefined && typeof method === "string") counts[method] = (counts[method] ?? 0) + 1;
+      }
+      return byMethod(Object.entries(counts).map(([method, count]) => ({ method, count })));
+    },
+    async countAgeBases() {
+      const counts = new Map<string, { ageStatus?: string; basis?: unknown; count: number }>();
+      for (const s of subjects.values()) {
+        const basis = (s.data.age as { basis?: unknown } | undefined)?.basis;
+        const key = `${s.ageStatus ?? ""}\u0000${typeof basis === "string" ? basis : ""}`;
+        const row = counts.get(key) ?? { ...(s.ageStatus ? { ageStatus: s.ageStatus } : {}), basis, count: 0 };
+        row.count++;
+        counts.set(key, row);
+      }
+      return ageBases([...counts.values()]);
     },
     async countSubjects() {
       const counts = { total: 0, adult: 0, child: 0, guardedAdult: 0, unknown: 0, warned: 0 };

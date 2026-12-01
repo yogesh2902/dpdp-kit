@@ -27,6 +27,19 @@ import {
   type PersonNotice,
   personNotice,
 } from "./breach.js";
+import {
+  type ConsentCheck,
+  childRule,
+  createGuardians,
+  dayOf,
+  type Guardians,
+  guardianGranted,
+  needsGuardian,
+  RESERVED_EVIDENCE_PREFIX,
+  type SubjectStatus,
+  type VerifyGuardianInput,
+  type VerifyGuardianResult,
+} from "./children.js";
 import type { DpdpConfig } from "./config.js";
 import type { DataAccess } from "./data-access.js";
 import { type Duration, durationMs } from "./duration.js";
@@ -77,12 +90,19 @@ import {
   objectedPurposes,
   isDpdpStore,
 } from "./store.js";
+import { type AgeStatus, isSubjectStore, type SubjectStore } from "./subjects.js";
 
 export interface ConsentMeta {
   noticeVersion?: string;
   language?: NoticeLanguage;
   channel?: string;
+  /** Proof of the action, e.g. IP address and user agent. Keys starting `dpdp:` are reserved. */
   evidence?: Record<string, string>;
+  /**
+   * The verified guardian acting for a child or a person with disability (Section 9). Needs
+   * `config.children`; the event records who they are and how they were checked, in `evidence`.
+   */
+  guardian?: string;
 }
 
 export type VerifyResult =
@@ -141,6 +161,10 @@ export interface DpdpEvents {
   "inactivity.scheduled": InactivityEvents["inactivity.scheduled"];
   /** The person came back after erasure was scheduled: tasks that hadn't run are cancelled. */
   "inactivity.cancelled": InactivityEvents["inactivity.cancelled"];
+  "subject.age-set": { subject: SubjectStatus; previous?: AgeStatus };
+  "subject.came-of-age": { subject: SubjectStatus; guardianId?: string };
+  "guardian.linked": { ward: SubjectStatus };
+  "guardian.verified": { ward: SubjectStatus };
 }
 
 /** What `daily()` did. A part the store can't do (a custom store without the access log) is listed in `skipped`. */
@@ -159,9 +183,11 @@ export interface DailyReport {
   breaches?: BreachStatus[];
   /** With `config.inactivity`: warnings due, and people whose erasure was scheduled (Rule 8(1)–(2)). */
   inactivity?: InactivityReport;
+  /** With `config.children`: children whose `adultOn` came, now recorded as adults. Ask them for fresh consent if you wish. */
+  children?: { cameOfAge: string[] };
   skipped: Array<"retention" | "access" | "rights" | "breaches" | "inactivity">;
   /** Steps that failed. The other steps still ran. */
-  errors: Array<{ step: "retention" | "rights" | "access-prune" | "access-review" | "breaches" | "inactivity"; message: string; error: unknown }>;
+  errors: Array<{ step: "retention" | "rights" | "access-prune" | "access-review" | "breaches" | "inactivity" | "children"; message: string; error: unknown }>;
 }
 
 export type DpdpEventName = keyof DpdpEvents;
@@ -195,6 +221,12 @@ export interface DpdpOptions<P extends string> {
    * Default: `console.error`. A direct `activity.touch()` throws instead.
    */
   onActivityError?: (error: unknown, subjectId: string) => void;
+  /**
+   * Your check of a guardian, for `guardians.verify()`: that a parent is an identifiable adult
+   * (Rule 10), or that a lawful guardian was appointed (Rule 11). Return how you checked. dpdp-kit
+   * records the method, the result and the time; it doesn't check anything itself.
+   */
+  verifyGuardian?: (input: VerifyGuardianInput) => VerifyGuardianResult | Promise<VerifyGuardianResult>;
 }
 
 export interface Dpdp<P extends string> {
@@ -261,7 +293,13 @@ export interface Dpdp<P extends string> {
      * objected. For other legitimate uses: always true.
      */
     has(subjectId: string, purpose: P): Promise<boolean>;
-    /** Consent purposes this person currently has granted. */
+    /**
+     * `has()` with the reason when it's no: `"not-granted"`, `"objected"`, and with
+     * `config.children`, `"guardian-required"` (a child's or guarded adult's consent purpose, with
+     * no grant from a verified guardian) or `"child-barred"` (a `tracking` purpose, Section 9(3)).
+     */
+    check(subjectId: string, purpose: P): Promise<ConsentCheck>;
+    /** Consent purposes this person currently has granted. For a child, only those that count (see `check()`). */
     active(subjectId: string): Promise<P[]>;
     /** Section 7(a) purposes this person currently objects to. */
     objections(subjectId: string): Promise<P[]>;
@@ -269,6 +307,12 @@ export interface Dpdp<P extends string> {
     /** Recompute every hash for this person and check nothing was edited, removed or reordered. */
     verify(subjectId: string): Promise<VerifyResult>;
   };
+  /**
+   * Children and people with a lawful guardian (Section 9, Rules 10 and 11): their age status, who
+   * consents for them, and how that person was checked. Needs `config.children`. A guardian then
+   * consents with `consent.grant(wardId, purposes, { guardian })`.
+   */
+  readonly guardians: Guardians;
   readonly erasure: {
     /** What deleting this person's account would erase, delete or hold. Changes nothing. */
     plan(subjectId: string, input: { reason: "account-deletion" }): Promise<ErasurePlan>;
@@ -524,8 +568,18 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
   }
   checkInactivityStore(config, store);
 
+  if (config.children && !isSubjectStore(store)) {
+    throw new DpdpError("store-unsupported", "config.children needs a store that keeps dpdp_subjects: any built-in store (run MIGRATE_0_6_DDL on tables from 0.6), or your own SubjectStore");
+  }
+
   const purposes = config.purposes as Record<string, DpdpConfig["purposes"][string]>;
   const legitimate = Object.keys(purposes).filter((p) => purposes[p]?.basis === "legitimate-use");
+
+  const subjectStore = (): SubjectStore => {
+    if (!isSubjectStore(store)) throw new DpdpError("store-unsupported", "Age status and guardians need a store that keeps dpdp_subjects, and config.children");
+    if (!config.children) throw new DpdpError("invalid-config", "Set children in the config to record age status and guardians");
+    return store;
+  };
 
   function checkSubject(subjectId: unknown): asserts subjectId is string {
     if (typeof subjectId !== "string" || subjectId.length === 0) {
@@ -571,6 +625,15 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
     if (meta.language !== undefined && !isNoticeLanguage(meta.language)) {
       throw new DpdpError("invalid-language", `Unknown notice language ${JSON.stringify(meta.language)}`);
     }
+    const reserved = Object.keys(meta.evidence ?? {}).filter((k) => k.startsWith(RESERVED_EVIDENCE_PREFIX));
+    if (reserved.length > 0) {
+      throw new DpdpError("reserved-evidence-key", `Evidence keys starting "${RESERVED_EVIDENCE_PREFIX}" are dpdp-kit's own: rename ${reserved.join(", ")}`);
+    }
+    let evidence = meta.evidence !== undefined ? { ...meta.evidence } : undefined;
+    if (meta.guardian !== undefined) {
+      if (!config.children) throw new DpdpError("invalid-input", "Consent from a guardian needs config.children");
+      evidence = { ...evidence, ...(await guardians.evidenceFor(subjectId, meta.guardian)) };
+    }
     const unique = [...new Set(list)];
 
     for (let attempt = 1; ; attempt++) {
@@ -583,7 +646,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
         ...(meta.noticeVersion !== undefined ? { noticeVersion: meta.noticeVersion } : {}),
         ...(meta.language !== undefined ? { language: meta.language } : {}),
         ...(meta.channel !== undefined ? { channel: meta.channel } : {}),
-        ...(meta.evidence !== undefined ? { evidence: { ...meta.evidence } } : {}),
+        ...(evidence !== undefined ? { evidence } : {}),
         at: now().toISOString(),
         prevHash: last?.hash ?? null,
       };
@@ -607,8 +670,19 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
 
   async function activeFor(subjectId: string): Promise<P[]> {
     checkSubject(subjectId);
-    return [...grantedPurposes(await store.events(subjectId))] as P[];
+    const events = await store.events(subjectId);
+    const granted = [...grantedPurposes(events)];
+    if (!config.children || !(await isWard(subjectId))) return granted as P[];
+    // Section 9: only a verified guardian's grants count, and tracking purposes never do.
+    const byGuardian = guardianGranted(events);
+    return granted.filter((p) => {
+      const rule = childRule(purposes[p] ?? { basis: "consent" });
+      return rule === "normal" || (rule === "guardian" && byGuardian.has(p));
+    }) as P[];
   }
+
+  /** Whether only a guardian consents for this person now. Reads `dpdp_subjects`: call it only with `config.children`. */
+  const isWard = async (subjectId: string) => needsGuardian(await subjectStore().getSubject(subjectId), dayOf(nowIso()));
 
   /** Purposes that still apply to the person: consent still granted, and legitimate uses not objected to. */
   function remainingFrom(events: readonly ConsentEvent[]): string[] {
@@ -617,6 +691,14 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
   }
 
   const nowIso = () => now().toISOString();
+  const guardians = createGuardians({
+    config: config as DpdpConfig<string>,
+    store: subjectStore,
+    now: nowIso,
+    maxRetries,
+    verifyGuardian: options.verifyGuardian,
+    emit: (event, payload) => emit(event, payload as never),
+  });
   const processorHooks = (options.processors ?? {}) as Record<string, ProcessorHooks>;
 
   function fullStore(feature: string): DpdpStore {
@@ -649,7 +731,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
   const inactive = inactivityRuntime({ config, store, now, maxRetries, schedule, emit: (event, payload) => emit(event, payload as DpdpEvents[typeof event]) });
   /** Activity the person started themselves: consent changes and rights requests. Never blocks the action. */
   const onActivityError = options.onActivityError ?? ((err: unknown, subjectId: string) => console.error(`dpdp-kit: couldn't record activity for ${subjectId}`, err));
-  const touch = (subjectId: string) =>
+  const touchOne = (subjectId: string) =>
     inactive.activity.touch(subjectId).catch((err: unknown) => {
       try {
         onActivityError(err, subjectId);
@@ -657,6 +739,11 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
         // the handler's own failure mustn't block the action either
       }
     });
+  /** The person, and a guardian acting for them: both approached you (Rule 8(1)). */
+  const touch = async (subjectId: string, guardian?: string) => {
+    await touchOne(subjectId);
+    if (typeof guardian === "string" && guardian.length > 0 && guardian !== subjectId) await touchOne(guardian);
+  };
 
   const listeners = new Map<DpdpEventName, Set<DpdpListener<any>>>();
   const onListenerError = options.onListenerError ?? ((err: unknown, event: DpdpEventName) => console.error(`dpdp-kit: a "${event}" listener failed`, err));
@@ -869,6 +956,11 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
       } else {
         report.skipped.push("breaches");
       }
+      if (config.children) {
+        await step("children", async () => {
+          report.children = { cameOfAge: await guardians.comeOfAge() };
+        });
+      }
       if (isAccessLogStore(store)) {
         await step("access-prune", async () => {
           report.accessPruned = (await api.access.prune()).deleted;
@@ -895,7 +987,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
     consent: {
       async grant(subjectId, list, meta) {
         checkSubject(subjectId);
-        await touch(subjectId);
+        await touch(subjectId, meta?.guardian);
         let withNotice = meta;
         if (config.notice && meta?.noticeVersion === undefined) {
           // Record which notice the person saw, and keep it as proof (Section 6(10)).
@@ -912,7 +1004,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
 
       async withdraw(subjectId, list, meta) {
         checkSubject(subjectId);
-        await touch(subjectId);
+        await touch(subjectId, meta?.guardian);
         const event = await append(subjectId, "withdraw", list, meta);
         const erasure = planErasure(config, {
           subjectId,
@@ -927,7 +1019,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
 
       async object(subjectId, list, meta) {
         checkSubject(subjectId);
-        await touch(subjectId);
+        await touch(subjectId, meta?.guardian);
         const before = objectedPurposes(await store.events(subjectId));
         const event = await append(subjectId, "object", list, meta);
         // Erasure only for purposes newly objected to: repeating an objection schedules nothing twice.
@@ -945,7 +1037,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
 
       async liftObjection(subjectId, list, meta) {
         checkSubject(subjectId);
-        await touch(subjectId);
+        await touch(subjectId, meta?.guardian);
         const event = await append(subjectId, "lift-objection", list, meta);
         const lifted = new Set(event.purposes);
         const cancelled: ErasureTask[] = [];
@@ -974,14 +1066,24 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
       },
 
       async has(subjectId, purpose) {
+        return (await api.consent.check(subjectId, purpose)).allowed;
+      },
+
+      async check(subjectId, purpose) {
         checkSubject(subjectId);
         const def = purposes[purpose];
         if (!def) throw new DpdpError("unknown-purpose", `Unknown purpose ${JSON.stringify(purpose)}`);
+        // Section 9: read the person's age status only when a purpose is treated differently for children.
+        const rule = config.children ? childRule(def) : "normal";
+        if (rule !== "normal" && (await isWard(subjectId))) {
+          if (rule === "barred") return { allowed: false, reason: "child-barred" };
+          return guardianGranted(await store.events(subjectId)).has(purpose) ? { allowed: true } : { allowed: false, reason: "guardian-required" };
+        }
         if (def.basis === "legitimate-use") {
           // Only Section 7(a) uses can be objected to, so only they need the person's history.
-          return objectable(purpose) ? !objectedPurposes(await store.events(subjectId)).has(purpose) : true;
+          return objectable(purpose) && objectedPurposes(await store.events(subjectId)).has(purpose) ? { allowed: false, reason: "objected" } : { allowed: true };
         }
-        return grantedPurposes(await store.events(subjectId)).has(purpose);
+        return grantedPurposes(await store.events(subjectId)).has(purpose) ? { allowed: true } : { allowed: false, reason: "not-granted" };
       },
 
       active: activeFor,
@@ -1015,6 +1117,14 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
         }
         return { ok: true, events: events.length };
       },
+    },
+
+    guardians: {
+      setAge: (subjectId, input) => guardians.setAge(subjectId, input),
+      link: (wardId, guardianId, input) => guardians.link(wardId, guardianId, input),
+      verify: (wardId, details, opts) => guardians.verify(wardId, details, opts),
+      status: (subjectId) => guardians.status(subjectId),
+      wards: (guardianId) => guardians.wards(guardianId),
     },
 
     erasure: {
@@ -1183,6 +1293,15 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
       } else report.breaches = without("breaches");
 
       if (config.inactivity) report.inactivity = await inactive.evidence();
+      if (report.children) {
+        report.children.people = isSubjectStore(store)
+          ? await (async () => {
+              const [c, bases, verifiedGuardians] = await Promise.all([store.countSubjects(), store.countAgeBases(), store.countVerifiedGuardians()]);
+              const selfDeclaredAdults = bases.filter((b) => b.ageStatus === "adult" && b.basis === "self-declared").reduce((n, b) => n + b.count, 0);
+              return { adult: c.adult, child: c.child, guardedAdult: c.guardedAdult, unknown: c.unknown, selfDeclaredAdults, bases, verifiedGuardians };
+            })()
+          : without("dpdp_subjects");
+      }
 
       report.gaps = gapsOf(report);
       return report;

@@ -291,6 +291,65 @@ function contract(make: () => Promise<FullStore>) {
     expect(await store.countSubjects()).toEqual({ total: 9, adult: 1, child: 1, guardedAdult: 1, unknown: 6, warned: 1 });
   });
 
+  it("subjects: children coming of age by a date, earliest first", async () => {
+    const store = await make();
+    const rows: SubjectWrite[] = [
+      { subjectId: "c3", ageStatus: "child", adultOn: "2030-01-02", data: {} },
+      { subjectId: "c2", ageStatus: "child", adultOn: "2030-01-01", data: {} },
+      { subjectId: "c1", ageStatus: "child", adultOn: "2030-01-02", data: {} },
+      { subjectId: "c4", ageStatus: "child", adultOn: "2030-01-03", data: {} },
+      { subjectId: "c5", ageStatus: "child", data: {} },
+      { subjectId: "a1", ageStatus: "adult", adultOn: "2029-01-01", data: {} },
+    ];
+    for (const r of rows) expect(await store.putSubject(r, undefined, T(0))).toBe(true);
+    const ids = async (on: string, limit = 10) => (await store.listComingOfAge({ on, limit })).map((s) => s.subjectId);
+    expect(await ids("2030-01-02")).toEqual(["c2", "c1", "c3"]);
+    expect(await ids("2030-01-02", 2)).toEqual(["c2", "c1"]);
+    expect(await ids("2029-12-31")).toEqual([]);
+    expect((await store.listComingOfAge({ on: "2030-01-01", limit: 1 }))[0]).toEqual({ ...rows[1], version: 1, updatedAt: T(0) });
+  });
+
+  it("subjects: counts by age status and basis", async () => {
+    const store = await make();
+    const put = (subjectId: string, ageStatus: SubjectWrite["ageStatus"], basis?: string) =>
+      store.putSubject({ subjectId, ...(ageStatus ? { ageStatus } : {}), data: basis ? { age: { basis, setAt: T(0) } } : {} }, undefined, T(0));
+    await put("a1", "adult", "self-declared");
+    await put("a2", "adult", "self-declared");
+    await put("a3", "adult", "document");
+    await put("c1", "child", "self-declared");
+    await put("g1", "guarded-adult", "court-order");
+    await put("u1", undefined);
+    await store.touchSubject("u2", T(1));
+    expect(await store.countAgeBases()).toEqual([
+      { count: 2 },
+      { ageStatus: "adult", basis: "document", count: 1 },
+      { ageStatus: "adult", basis: "self-declared", count: 2 },
+      { ageStatus: "child", basis: "self-declared", count: 1 },
+      { ageStatus: "guarded-adult", basis: "court-order", count: 1 },
+    ]);
+  });
+
+  it("subjects: verified guardians by method, only while linked", async () => {
+    const store = await make();
+    const put = (subjectId: string, guardianId: string | undefined, method?: string) =>
+      store.putSubject(
+        {
+          subjectId,
+          ageStatus: "child",
+          ...(guardianId ? { guardianId } : {}),
+          data: { guardian: { id: "p", kind: "parent", linkedAt: T(0), ...(method ? { verified: { method, at: T(1) } } : {}) } },
+        },
+        undefined,
+        T(0),
+      );
+    await put("c1", "p", "virtual-token");
+    await put("c2", "p", "virtual-token");
+    await put("c3", "p", "held-records");
+    await put("c4", "p");
+    await put("c5", undefined, "provided-details");
+    expect(await store.countVerifiedGuardians()).toEqual({ "held-records": 1, "virtual-token": 2 });
+  });
+
   it("consent counts: the same as counting in memory", async () => {
     const store = await make();
     const reference = memoryStore();
