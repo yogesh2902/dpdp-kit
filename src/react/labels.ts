@@ -63,6 +63,7 @@ export interface Labels {
   /** Asked of someone under 18, to work out when they turn 18. Only that day is sent. */
   ageBirthDate: string;
   ageBirthDateHint: string;
+  /** Shown when the date of birth is empty, not a real date, or in the future. No example format: the web field shows the person's own. */
   ageBirthDateInvalid: string;
   /** Shown after someone says they are under 18. */
   ageChildDone: string;
@@ -145,7 +146,7 @@ export const DEFAULT_LABELS: Labels = {
   ageChild: "No, I'm under 18",
   ageBirthDate: "Your date of birth",
   ageBirthDateHint: "We only keep the day you turn 18.",
-  ageBirthDateInvalid: "Enter your date of birth, for example 2012-04-05.",
+  ageBirthDateInvalid: "Enter your date of birth. It must be a date in the past.",
   ageChildDone: "Thanks. A parent or guardian will make some choices for you.",
   ageAdultDone: "Thanks.",
   guardianRequired: "A parent or guardian makes this choice for you.",

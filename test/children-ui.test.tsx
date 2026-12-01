@@ -82,7 +82,7 @@ describe("<AgeQuestion>", () => {
     render(<AgeQuestion />, { wrapper });
     await userEvent.click(screen.getByRole("button", { name: "No, I'm under 18" }));
     await userEvent.click(screen.getByRole("button", { name: "Continue" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("Enter your date of birth, for example 2012-04-05.");
+    expect((await screen.findByRole("alert")).textContent).toBe("Enter your date of birth. It must be a date in the past.");
     expect(screen.getByLabelText("Your date of birth").getAttribute("aria-invalid")).toBe("true");
     expect((await dpdp.guardians.status("kid")).ageStatus).toBeUndefined();
   });
@@ -205,7 +205,7 @@ describe("dpdp-kit/react-native for children", () => {
     await userEvent.click(screen.getByRole("button", { name: "No, I'm under 18" }));
     await userEvent.type(screen.getByLabelText("Your date of birth"), "2010-02-30");
     await userEvent.click(screen.getByRole("button", { name: "Continue" }));
-    expect(await screen.findByText("Enter your date of birth, for example 2012-04-05.")).toBeTruthy();
+    expect(await screen.findByText("Enter your date of birth. It must be a date in the past.")).toBeTruthy();
     expect((await dpdp.guardians.status("kid")).ageStatus).toBeUndefined();
   });
 
