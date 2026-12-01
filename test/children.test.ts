@@ -167,7 +167,7 @@ describe.each(stores)("children's data on %s", (_name, make) => {
     expect((await dpdp.guardians.wards("mum")).map((w) => w.subjectId)).toEqual(["kid"]);
 
     await expect(dpdp.guardians.setAge("kid", { status: "adult", basis: "self-declared" })).rejects.toMatchObject({ code: "age-status-locked" });
-    await expect(dpdp.guardians.setAge("kid", { status: "child", adultOn: "2027-06-01", basis: "self-declared" })).rejects.toMatchObject({ code: "age-status-locked" });
+    await expect(dpdp.guardians.setAge("kid", { status: "child", adultOn: "2027-06-01", basis: "self-declared" })).rejects.toMatchObject({ code: "invalid-input" });
     // Becoming a child, or staying one longer, needs no override.
     await dpdp.guardians.setAge("adult", { status: "adult", basis: "self-declared" });
     await dpdp.guardians.setAge("adult", { status: "child", basis: "self-declared" });
@@ -228,6 +228,7 @@ describe.each(stores)("children's data on %s", (_name, make) => {
     await expect(dpdp.guardians.setAge("kid", { status: "adult", adultOn: "2031-01-01", basis: "x" })).rejects.toMatchObject({ code: "invalid-input" });
     await expect(dpdp.guardians.setAge("kid", { status: "child", adultOn: "2031-02-30", basis: "x" })).rejects.toMatchObject({ code: "invalid-input" });
     await expect(dpdp.guardians.setAge("kid", { status: "child", basis: " " })).rejects.toMatchObject({ code: "invalid-input" });
+    await expect(dpdp.guardians.setAge("kid", { status: "child", adultOn: "2027-06-01", basis: "x" })).rejects.toMatchObject({ code: "invalid-input" });
     await dpdp.guardians.setAge("kid", { status: "child", basis: "self-declared" });
     await dpdp.guardians.setAge("kid2", { status: "child", basis: "self-declared" });
     await expect(dpdp.guardians.link("kid", "kid", { kind: "parent" })).rejects.toMatchObject({ code: "invalid-input" });

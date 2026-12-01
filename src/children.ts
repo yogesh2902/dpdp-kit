@@ -285,6 +285,9 @@ export function createGuardians(ctx: GuardiansContext) {
       if (input.override !== undefined && (typeof input.override !== "string" || !input.override.trim())) {
         throw new DpdpError("invalid-input", "override must say why, in a sentence");
       }
+      if (input.adultOn !== undefined && input.adultOn <= today()) {
+        throw new DpdpError("invalid-input", `adultOn ${input.adultOn} has come: record them as an adult instead`);
+      }
       let previous: Subject | undefined;
       const saved = await change(subjectId, (current) => {
         previous = current;
