@@ -466,6 +466,9 @@ export function mongoStore(source: MongoDbSource): DpdpStore & AccessLogStore & 
     async listWards(guardianId) {
       return (await (await col("subjects")).find({ guardianId }, { sort: { _id: 1 } }).toArray()).map(subjectFromDoc);
     },
+    async deleteSubject(subjectId) {
+      return (await (await col("subjects")).deleteMany({ _id: subjectId })).deletedCount === 1;
+    },
     async listComingOfAge(filter) {
       const docs = await (await col("subjects"))
         .find({ ageStatus: "child", adultOn: { $lte: filter.on } }, { sort: { adultOn: 1, _id: 1 }, limit: filter.limit })

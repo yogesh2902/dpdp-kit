@@ -517,6 +517,9 @@ export function mysqlStore(db: MysqlDatabase): DpdpStore & AccessLogStore & Brea
     async listWards(guardianId) {
       return (await rows(`SELECT ${select(SUBJECT_COLUMNS)} FROM dpdp_subjects WHERE guardian_id = $1 ORDER BY subject_id ASC`, [guardianId])).map(subjectFromRow);
     },
+    async deleteSubject(subjectId) {
+      return affected(await query(`DELETE FROM dpdp_subjects WHERE subject_id = $1`, [subjectId])) === 1;
+    },
     async listComingOfAge(filter) {
       return (
         await rows(

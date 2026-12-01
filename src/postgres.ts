@@ -354,6 +354,9 @@ export function postgresStore(query: SqlQuery): DpdpStore & AccessLogStore & Bre
       const rows = await query(`SELECT ${SUBJECT_SELECT} FROM dpdp_subjects WHERE guardian_id = $1::text ORDER BY subject_id ASC`, [guardianId]);
       return rows.map(subjectFromRow);
     },
+    async deleteSubject(subjectId) {
+      return (await query(`DELETE FROM dpdp_subjects WHERE subject_id = $1::text RETURNING 1 AS one`, [subjectId])).length === 1;
+    },
     async listComingOfAge(filter) {
       const rows = await query(
         `SELECT ${SUBJECT_SELECT} FROM dpdp_subjects WHERE age_status = 'child' AND adult_on <= $1::text

@@ -377,6 +377,9 @@ export function sqliteStore(db: SqliteDatabase): DpdpStore & AccessLogStore & Br
       const rows = await query(`SELECT ${select(SUBJECT_COLUMNS)} FROM dpdp_subjects WHERE guardian_id = $1 ORDER BY subject_id ASC`, [guardianId]);
       return rows.map(subjectFromRow);
     },
+    async deleteSubject(subjectId) {
+      return (await query(`DELETE FROM dpdp_subjects WHERE subject_id = $1 RETURNING 1 AS one`, [subjectId])).length === 1;
+    },
     async listComingOfAge(filter) {
       const rows = await query(
         `SELECT ${select(SUBJECT_COLUMNS)} FROM dpdp_subjects WHERE age_status = 'child' AND adult_on <= $1 ORDER BY adult_on ASC, subject_id ASC LIMIT $2`,

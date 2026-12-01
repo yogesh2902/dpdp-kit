@@ -128,6 +128,9 @@ export function memoryStore(): DpdpStore &
         .sort((a, b) => (a.subjectId < b.subjectId ? -1 : a.subjectId > b.subjectId ? 1 : 0))
         .map((s) => structuredClone(s));
     },
+    async deleteSubject(subjectId) {
+      return subjects.delete(subjectId);
+    },
     async listComingOfAge(filter) {
       return [...subjects.values()]
         .filter((s) => s.ageStatus === "child" && s.adultOn !== undefined && s.adultOn <= filter.on)

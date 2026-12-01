@@ -492,6 +492,7 @@ export function drizzleStore(db: AnyPgDatabase): DpdpStore & AccessLogStore & Br
     countAgeBases: pg.countAgeBases,
     countVerifiedGuardians: pg.countVerifiedGuardians,
     countSubjects: pg.countSubjects,
+    deleteSubject: pg.deleteSubject,
 
     async insertAccess(entries) {
       if (entries.length > 0) await db.insert(accessLog).values(entries.map(accessToRow));

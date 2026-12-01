@@ -78,6 +78,11 @@ export interface SubjectStore {
   /** Children (`ageStatus: "child"`) whose `adultOn` is on or before `on` (`YYYY-MM-DD`), by `adultOn`, then id. */
   listComingOfAge(filter: { on: string; limit: number }): Promise<Subject[]>;
   countSubjects(): Promise<SubjectCounts>;
+  /**
+   * Remove the person's row, when their account is deleted: their age status, guardian link and
+   * activity go with it. True when there was one.
+   */
+  deleteSubject(subjectId: string): Promise<boolean>;
   /** How many people have each age status and basis (`data.age.basis`, e.g. `"self-declared"`). For the evidence report. */
   countAgeBases(): Promise<AgeBasisCount[]>;
   /** People with a guardian whose latest check succeeded, by method (`data.guardian.verified.method`). */
