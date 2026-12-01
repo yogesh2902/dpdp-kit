@@ -9,6 +9,7 @@ Usage:
   dpdp-kit audit [--config <file>] [--schema <file>] [--strict] [--format text|github]
   dpdp-kit safeguards [--config <file>] [--strict]
   dpdp-kit evidence [--config <file>] [--static] [--format markdown|json] [--out <file>]
+  dpdp-kit <command> --help
 
   init writes a starter dpdp.config.ts from your schema: personal-looking columns mapped to one
   purpose, with TODOs where you have to decide. Without --schema it looks for prisma/schema.prisma,

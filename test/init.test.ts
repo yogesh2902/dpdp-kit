@@ -315,6 +315,43 @@ describe("dpdp-kit init: the command", () => {
     expect(out).toContain("No schema found");
   });
 
+  it("--help and -h print the usage and write nothing", async () => {
+    for (const flag of ["--help", "-h"]) {
+      const dir = prismaApp();
+      const { code, out } = await run(runInit, [flag], dir);
+      expect(code).toBe(0);
+      expect(out).toContain("Usage: dpdp-kit init");
+      for (const option of ["--schema", "--out", "--stdout", "--force"]) expect(out).toContain(option);
+      expect(out).toContain("prisma/schema.prisma, prisma/schema/, the schema in drizzle.config.*");
+      expect(existsSync(join(dir, "dpdp.config.ts"))).toBe(false);
+    }
+  });
+
+  it("refuses an unknown option, a stray argument, or an option missing its value, and writes nothing", async () => {
+    for (const [argv, message] of [
+      [["--stdotu"], "Unknown option --stdotu for dpdp-kit init."],
+      [["--force", "--froce"], "Unknown option --froce for dpdp-kit init."],
+      [["prisma/schema.prisma"], 'Unexpected argument "prisma/schema.prisma" for dpdp-kit init.'],
+      [["--out"], "--out needs a value."],
+      [["--out", "--stdout"], "--out needs a value."],
+      [["--schema="], "--schema needs a value."],
+      [["--force=yes"], "--force doesn't take a value."],
+    ] as const) {
+      const dir = prismaApp();
+      const { code, out } = await run(runInit, [...argv], dir);
+      expect(code, argv.join(" ")).toBe(1);
+      expect(out).toBe(`${message}\nRun "dpdp-kit init --help" to see its options.`);
+      expect(existsSync(join(dir, "dpdp.config.ts"))).toBe(false);
+    }
+  });
+
+  it("takes --option=value too", async () => {
+    const dir = prismaApp();
+    const { code } = await run(runInit, ["--schema=prisma/schema.prisma", "--out=custom.config.ts"], dir);
+    expect(code).toBe(0);
+    expect(existsSync(join(dir, "custom.config.ts"))).toBe(true);
+  });
+
   it("says where it looked when there's no schema, or the one given is missing", async () => {
     const empty = await run(runInit, [], tmp());
     expect(empty.code).toBe(1);

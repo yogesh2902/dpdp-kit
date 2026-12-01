@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { guessPersonal, type PersonalGuess, tokenize } from "./personal.js";
-import { CONFIG_FILES, findConfig, loadSchema } from "./run-audit.js";
+import { CONFIG_FILES, type CommandSpec, findConfig, loadSchema, parseArgs } from "./run-audit.js";
 import { eraseConflict, OWN_TABLE_PREFIX, type Schema, type SchemaColumn, type SchemaTable, strongest } from "./schema-check.js";
 
 /** Tables that hold people themselves: their own id is the subject column. */
@@ -248,9 +248,28 @@ function detectSchema(cwd: string): string | undefined {
   return at("src/db/schema.ts") ?? at("src/models.ts");
 }
 
-const flagValue = (argv: readonly string[], flag: string) => {
-  const i = argv.indexOf(flag);
-  return i >= 0 ? argv[i + 1] : undefined;
+const SCHEMA_PLACES = "prisma/schema.prisma, prisma/schema/, the schema in drizzle.config.*, src/db/schema.ts and src/models.ts";
+
+export const INIT_COMMAND: CommandSpec = {
+  name: "init",
+  options: { "--schema": "value", "--out": "value", "--stdout": "switch", "--force": "switch" },
+  usage: `Usage: dpdp-kit init [--schema <file>] [--out <file>] [--stdout] [--force]
+
+Writes a starter dpdp.config.ts from your schema: personal-looking columns mapped to one purpose,
+with TODOs where you have to decide. Then run dpdp-kit audit --schema on the same schema.
+
+Without --schema it looks, in this order, for
+  ${SCHEMA_PLACES}.
+It won't overwrite a config unless you pass --force.
+
+Options:
+  --schema <file>   Drizzle schema file (Postgres, MySQL or SQLite) or a folder of them, Prisma schema
+                    (schema.prisma or a folder of .prisma files), or a file that exports Mongoose models
+  --out <file>      Where to write the config (default: dpdp.config.ts)
+  --stdout          Print the config instead of writing it
+  --force           Overwrite a config that already exists
+  -h, --help        Show this help
+`,
 };
 
 function packageName(cwd: string): string | undefined {
@@ -264,26 +283,28 @@ function packageName(cwd: string): string | undefined {
 
 /**
  * Run `dpdp-kit init`: read the schema and write a starter config. Returns 1 when there's no
- * schema, or a config already exists and `--force` isn't given.
+ * schema, a config already exists and `--force` isn't given, or an option is unknown or missing
+ * its value. `--help` prints the usage and writes nothing.
  */
 export async function runInit(argv: readonly string[], cwd: string, log: (line: string) => void): Promise<number> {
-  const stdout = argv.includes("--stdout");
-  const outFlag = flagValue(argv, "--out");
+  const args = parseArgs(argv, INIT_COMMAND, log);
+  if (typeof args === "number") return args;
+  const stdout = args.switches.has("--stdout");
+  const outFlag = args.values["--out"];
   const out = resolve(cwd, outFlag ?? "dpdp.config.ts");
   // Writing to one of the default names would leave two configs, and the audit reads the first.
   const defaultName = !outFlag || CONFIG_FILES.includes(relative(cwd, out));
-  if (!stdout && !argv.includes("--force")) {
+  if (!stdout && !args.switches.has("--force")) {
     const existing = existsSync(out) ? out : defaultName ? findConfig(cwd) : undefined;
     if (existing) {
       log(`${relative(cwd, existing)} already exists. Pass --force to overwrite it, or --stdout to print the new config instead.`);
       return 1;
     }
   }
-  const schemaFlag = flagValue(argv, "--schema");
-  const schemaPath = schemaFlag ?? detectSchema(cwd);
+  const schemaPath = args.values["--schema"] ?? detectSchema(cwd);
   if (!schemaPath) {
     log(
-      "No schema found. Looked for prisma/schema.prisma, prisma/schema/, the schema in drizzle.config.*, src/db/schema.ts and src/models.ts.\n" +
+      `No schema found. Looked for ${SCHEMA_PLACES}.\n` +
         "Point at yours with --schema: a Drizzle schema file, a Prisma schema, or a file that exports Mongoose models.",
     );
     return 1;

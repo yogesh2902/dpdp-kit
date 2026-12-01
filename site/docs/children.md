@@ -32,7 +32,15 @@ export default defineConfig({
 });
 ```
 
-It needs the `dpdp_subjects` table. Every built-in store has it; on tables from 0.6, run `MIGRATE_0_6_DDL` once (see [Storage](../storage/)). On a store without it, `createDpdp` throws `store-unsupported`.
+It needs the `dpdp_subjects` table. Every built-in store has it. On tables from 0.6, add it once:
+
+- Postgres or Drizzle: run `MIGRATE_0_6_DDL` (from `dpdp-kit/postgres` or `dpdp-kit/drizzle`), or add `subjects` to your Drizzle schema and generate a migration. It's safe to run twice.
+- Prisma: add the `DpdpSubject` model from `PRISMA_MODELS` and run `prisma migrate dev`.
+- MySQL: run the `dpdp_subjects` statement from `MYSQL_DDL`.
+- SQLite: run `SQLITE_DDL` again.
+- MongoDB: nothing to do.
+
+See the upgrade note on [Storage](../storage/#drizzle-postgres). On a store without the table, `createDpdp` throws `store-unsupported`.
 
 Without `children`, nothing changes: dpdp-kit never reads `dpdp_subjects`.
 
@@ -125,7 +133,7 @@ It throws `not-a-ward` if they aren't the linked guardian, and `guardian-not-ver
 
 `guardianOf(event)` reads them back. They are hashed with the rest of the event, so `verify()` finds an edited one. Your own evidence can't use keys starting `dpdp:`: `grant()` throws `reserved-evidence-key`, so nobody can forge a guardian's consent.
 
-`consent.withdraw()` works the same way, with or without `guardian`: a withdrawal counts whoever makes it.
+`consent.withdraw()` with `guardian` has the same checks: the guardian must be linked (`not-a-ward`) and verified (`guardian-not-verified`). Without `guardian`, it's the person withdrawing their own consent, which a child or guarded adult can always do: a withdrawal counts whoever makes it.
 
 ## What a child's consent record allows
 

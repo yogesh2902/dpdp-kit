@@ -95,6 +95,7 @@ export {
   type SavedNotice,
 } from "./notice.js";
 export {
+  type ChildrenEvidence,
   describeRetention,
   type EvidenceReport,
   formatEvidence,
@@ -150,6 +151,7 @@ export {
   addPeriod,
   DEFAULT_INACTIVITY_PERIOD,
   DEFAULT_WARN_BEFORE,
+  type InactivityEvents,
   type InactivityEvidence,
   type InactivityNotice,
   type InactivityReport,

@@ -63,14 +63,14 @@ With `children` in the config (new in 0.7, see [Children](../children/)):
 
 | Route | Does |
 |---|---|
-| `GET /age` | Their age status, and whether a parent or guardian chooses for them |
-| `POST /age` | `{ status, adultOn? }`: they say they are a child, or an adult when nothing is recorded. A recorded child can't say they are an adult (409 `age-status-locked`) |
-| `GET /wards` | The people they are a parent or guardian for, with each one's consents and the purposes refused for children |
-| `POST /wards/:id/verify` | `{ details }`: runs your `verifyGuardian` check (403 `guardian-verification-failed` if it says no) |
-| `POST /wards/:id/consents` | `{ purposes, language? }`: grant for the ward, as their checked guardian. A `tracking` purpose answers 403 `child-barred` |
-| `POST /wards/:id/consents/withdraw` | `{ purposes }`: withdraw for the ward |
+| `GET /age` | Their age status, whether a parent or guardian chooses for them, and that guardian's kind and whether their check is done (not who they are) |
+| `POST /age` | `{ status, adultOn? }`: they say they are a child (`adultOn` only with `"child"`), or an adult when nothing is recorded. Someone who needs a guardian can't change their record at all, and a recorded child can't say they are an adult (409 `age-status-locked`) |
+| `GET /wards` | The people they are the linked parent or guardian for, each with whether the check is done, their consents and the purposes refused for children |
+| `POST /wards/:id/verify` | `{ details }`: runs your `verifyGuardian` check and answers `{ ward }` (403 `guardian-verification-failed` if it says no) |
+| `POST /wards/:id/consents` | `{ purposes, language? }`: grant for the ward, as their checked guardian. Before the check, 403 `guardian-not-verified`; a `tracking` purpose answers 403 `child-barred` |
+| `POST /wards/:id/consents/withdraw` | `{ purposes }`: withdraw for the ward. Also needs the check (403 `guardian-not-verified`) |
 
-A child's own `POST /consents` answers 403 `guardian-required`, or `child-barred` for a `tracking` purpose. Purposes exempt under the Fourth Schedule, and withdrawals, work as for anyone. Ward routes answer 404 `not-a-ward` for anyone who isn't the person's linked guardian. Without `children`, these routes answer 404.
+A child's own `POST /consents` answers 403 `guardian-required`, or `child-barred` for a `tracking` purpose. Purposes exempt under the Fourth Schedule work as for anyone. A child or guarded adult can always withdraw (`POST /consents/withdraw`) or object (`POST /objections`) themselves, but only their guardian can lift an objection, with `consent.liftObjection()` and `{ guardian }` in your code: their own `DELETE /objections` answers 403 `guardian-required`. Ward routes answer 404 `not-a-ward` for anyone who isn't the person's linked guardian. Without `children`, these routes answer 404.
 
 For anyone, signed in or not:
 

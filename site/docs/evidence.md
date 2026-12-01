@@ -31,6 +31,8 @@ Without `from` and `to`, it covers the last 30 days. `report` is plain data too,
 | Erasure | Tasks by status, and tasks past their due date | Section 8(7), Rule 8 |
 | Access review | `access.review()` for the period | Rule 6(1)(c) |
 | Breaches | Each open breach, or one that began in the period | Section 8(6), Rule 7 |
+| Erasure after inactivity (with `config.inactivity`) | The class, period, warning and what's kept, from the config; people tracked, warnings due, overdue and sent, and erasures scheduled, from the store | Rule 8(1)–(2), Third Schedule |
+| Children (with `config.children`) | The Part A class, purposes refused for children and those exempt under the Fourth Schedule, from the config; people by age status and verified guardians by method, from the store; what to review by hand | Section 9, Rules 10 to 12 |
 | Configuration audit | `audit()` | |
 
 The built-in stores count consent events and erasure tasks in the database, so a large consent record isn't loaded into memory. Rights requests are counted in memory, and the access review reads every log entry in the period, so use shorter periods if either is large. A store that doesn't keep something says so in that section ("Not available") rather than leaving it out.
@@ -44,7 +46,7 @@ npx dpdp-kit evidence --static --out evidence.md
 npx dpdp-kit evidence --static --format json --out evidence.json
 ```
 
-It exits 1 when the config has audit errors.
+It exits 1 when the config has audit errors. The Children section comes without its counts of people, and Erasure after inactivity is left out: both need the store.
 
 ## What it is, and isn't
 

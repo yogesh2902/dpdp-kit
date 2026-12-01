@@ -1,8 +1,8 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runAudit } from "../src/run-audit.js";
+import { runAudit, runEvidence, runSafeguards } from "../src/run-audit.js";
 
 const fixtures = resolve(import.meta.dirname, "fixtures");
 
@@ -117,6 +117,54 @@ describe("dpdp-kit audit", () => {
     const { code, out } = await audit(["--config", "config.ts", "--format", "yaml"], fixtures);
     expect(code).toBe(1);
     expect(out).toContain('Unknown --format "yaml"');
+  });
+
+  it("takes --option=value", async () => {
+    const { code, out } = await audit(["--config=config.ts", "--schema=schema.ts"], fixtures);
+    expect(code).toBe(0);
+    expect(out).toContain("No problems found");
+  });
+});
+
+describe("dpdp-kit audit, safeguards and evidence: options", () => {
+  const commands = { audit: runAudit, safeguards: runSafeguards, evidence: runEvidence };
+
+  it("--help and -h print the command's usage instead of running it", async () => {
+    for (const [name, run] of Object.entries(commands)) {
+      for (const flag of ["--help", "-h"]) {
+        const lines: string[] = [];
+        // From a folder with no config: running the command would fail.
+        expect(await run(["--config", "config.ts", flag], tmpdir(), (l) => lines.push(l))).toBe(0);
+        expect(lines.join("\n")).toMatch(new RegExp(`^Usage: dpdp-kit ${name} `));
+        expect(lines.join("\n")).toContain("--config <file>");
+      }
+    }
+  });
+
+  it("refuses an unknown option or one missing its value, and runs nothing", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "dpdp-kit-"));
+    for (const [name, run] of Object.entries(commands)) {
+      for (const [argv, message] of [
+        [["--config", "config.ts", "--strcit"], `Unknown option --strcit for dpdp-kit ${name}.`],
+        [["--config"], "--config needs a value."],
+        [["config.ts"], `Unexpected argument "config.ts" for dpdp-kit ${name}.`],
+      ] as const) {
+        const lines: string[] = [];
+        expect(await run([...argv], fixtures, (l) => lines.push(l)), `${name} ${argv.join(" ")}`).toBe(1);
+        expect(lines.join("\n")).toBe(`${message}\nRun "dpdp-kit ${name} --help" to see its options.`);
+      }
+    }
+    // evidence --out with no file writes nothing.
+    const lines: string[] = [];
+    expect(await runEvidence(["--config", join(fixtures, "config.ts"), "--out"], dir, (l) => lines.push(l))).toBe(1);
+    expect(lines.join("\n")).toContain("--out needs a value.");
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("each command takes only its own options", async () => {
+    const lines: string[] = [];
+    expect(await runSafeguards(["--config", "config.ts", "--schema", "schema.ts"], fixtures, (l) => lines.push(l))).toBe(1);
+    expect(lines.join("\n")).toMatch(/^Unknown option --schema for dpdp-kit safeguards\.\n/);
   });
 });
 

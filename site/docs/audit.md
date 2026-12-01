@@ -29,6 +29,8 @@ The draft maps every column whose name looks personal, the same way the [drift c
 
 `init` won't overwrite a config: pass `--force` to replace it, `--out <file>` to write somewhere else, or `--stdout` to print the draft.
 
+Every command prints its options with `--help` (`npx dpdp-kit init --help`). An option it doesn't know, or one missing its value, stops it with exit code 1 before it reads or writes anything.
+
 ## Run the audit
 
 ```bash
