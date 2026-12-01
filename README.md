@@ -2,22 +2,52 @@
 
 [![CI](https://github.com/yogesh2902/dpdp-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/yogesh2902/dpdp-kit/actions/workflows/ci.yml)
 
-**The Node.js-native toolkit for India's Digital Personal Data Protection Act, 2023.** Build it into your Node.js backend.
+**India's Digital Personal Data Protection Act, built into your Node.js backend.** For Node.js teams whose apps hold personal data of people in India: most of the Act's obligations start on **13 May 2027**.
 
-**Website and docs: [dpdp-kit.js.org](https://dpdp-kit.js.org/)**
+Website and docs: **[dpdp-kit.js.org](https://dpdp-kit.js.org/)**
 
 ![dpdp-kit catching an unmapped aadhaar_number column in CI, then passing once it's mapped](docs/media/demo.gif)
 
-- **Declare why you hold each piece of personal data**, in one typed config file. A misspelt purpose is a type error.
-- **Keep consent records that show tampering.** Each person's grants and withdrawals form a hash chain, with the notice version and language they saw.
-- **Build the privacy notice from the config** (from 0.5). Itemised data, purposes and the links Rule 3 requires, in English and the translations you supply; each consent records the version shown, and the notice is saved as proof.
-- **Serve the privacy routes** (from 0.5). `dpdpRouter` for Express, `dpdpRoutes` for Hono and `dpdp-kit/next` for Next.js: consents, objections, the person's data, rights requests and nominees, for any frontend to call with `fetch`, or with the typed `dpdp-kit/client`, and a ready-made consent screen and privacy centre in `dpdp-kit/react` and `dpdp-kit/react-native` (from 0.6).
-- **Export the evidence** (from 0.5). `dpdp.evidence()` and `formatEvidence()`: one Markdown report of the data map, safeguards, notices shown, consent counts, rights requests, erasure, the access review and breaches, ending with what needs attention. `dpdp-kit evidence --static` does the config-only parts.
-- **Know what to erase.** When consent is withdrawn or an account is deleted, get a plan: which fields go, which stay (and why), which tables are under a legal hold, which third parties to tell.
-- **Handle a breach on time.** Record it, find and tell the people affected, and track the Board's 72-hour deadline (Section 8(6), Rule 7).
-- **Show who touched what.** An access log records who read whose data and why, flags reads outside a field's purpose, and keeps a year of entries, as Rule 6 requires. Encryption, tokens and masking for Aadhaar, PAN and other identifiers come in `dpdp-kit/protect`.
-- **Check it in CI.** `dpdp-kit audit` fails the build when the data map is inconsistent, and the GitHub Action puts each problem on the pull request.
-- **Catch drift.** `dpdp-kit audit --schema` reads your Drizzle, Prisma or Mongoose schema and fails the build when someone adds a `phone`, `email` or `aadhaar_number` column without saying what it's for, or when the data map points at columns that no longer exist. Compliance that can't quietly fall out of date.
+## Quick start
+
+Three steps, in under five minutes:
+
+```bash
+npm install dpdp-kit
+npx dpdp-kit init                                  # reads your Prisma, Drizzle or Mongoose schema, writes dpdp.config.ts
+npx dpdp-kit audit --schema prisma/schema.prisma   # or src/db/schema.ts, or src/models.ts
+```
+
+1. **Install.** Node.js 20.19 or later.
+2. **Write a starter config.** `init` finds your schema and maps every column that looks personal to one purpose, with a TODO wherever only you can decide. It won't overwrite an existing config.
+3. **Audit it.** The draft passes with no errors. The warnings left (grievance contact, DPO, security safeguards) are your to-do list.
+
+Then fail any pull request that adds personal data with no purpose. Add this to a workflow that checks out your code and sets up Node.js:
+
+```yaml
+      - run: npm ci                       # so your config can import dpdp-kit
+      - uses: yogesh2902/dpdp-kit@v0
+        with:
+          schema: prisma/schema.prisma    # or src/db/schema.ts, or src/models.ts
+          # strict: true                  # fail on warnings too
+```
+
+Each problem shows up on the pull request where it was made. The [full workflow](#in-github-actions) is below.
+
+## What it does
+
+<!-- TODO(verify): the Children's data and Inactivity erasure lines, and the docs pages they link to, follow the 0.7 plan. Check them once those PRs merge. -->
+
+- **Data map and CI.** One typed `dpdp.config.ts` says why you hold each piece of personal data; a misspelt purpose is a type error. `audit --schema` fails the build when a new column looks personal but has no purpose, or the map points at a column that's gone. [Audit and CI](https://dpdp-kit.js.org/docs/audit/)
+- **Consent and notices.** Each person's grants and withdrawals form a hash chain that shows tampering, with the notice version and language they saw. The Rule 3 notice is built from the config, in English and the Eighth Schedule languages you supply, and saved as proof. [Consent](https://dpdp-kit.js.org/docs/consent/) · [Notices](https://dpdp-kit.js.org/docs/notices/) · [Objections](https://dpdp-kit.js.org/docs/objections/)
+- **Rights and erasure.** Access, correction, erasure, grievances and nominees (Sections 11–14), each with a due date. Withdrawals and account deletions become erasure plans that respect legal holds and the one-year rule (Rule 8(3)); a retention runner carries them out and tells your processors. [Rights](https://dpdp-kit.js.org/docs/rights/) · [Erasure](https://dpdp-kit.js.org/docs/erasure/)
+- **Children's data (new in 0.7).** A child's own consent doesn't count: only a guardian's, after your `verifyGuardian()` check passes, and the kit records how and when it was checked. Tracking and targeted advertising are refused for children (Section 9(3)), with the Fourth Schedule exemptions per purpose. Age and guardian consent screens for React and React Native. [Children's data](https://dpdp-kit.js.org/docs/children/)
+- **Inactivity erasure (new in 0.7).** For the e-commerce, online gaming and social media platforms in the Third Schedule: track when each person was last active, draft the 48-hour warning for you to send, and erase after three years without activity, never without a recorded warning (Rule 8(1)–(2)). [Inactivity erasure](https://dpdp-kit.js.org/docs/inactivity/)
+- **Security, breaches and evidence.** An access log with a daily review and a year's retention (Rule 6); encryption, tokens and masking for Aadhaar, PAN and other identifiers; breach records with the Board's 72-hour report (Section 8(6), Rule 7); and one evidence report of all of it. [Security](https://dpdp-kit.js.org/docs/security/) · [Breaches](https://dpdp-kit.js.org/docs/breaches/) · [Evidence](https://dpdp-kit.js.org/docs/evidence/)
+- **Frontend screens.** An HTTP API for Express, Hono and Next.js, a typed client, and a ready-made consent screen and privacy centre for React, Next.js and React Native. Route guards for Express, Hono, Fastify and NestJS. [React](https://dpdp-kit.js.org/docs/react/) · [React Native](https://dpdp-kit.js.org/docs/react-native/) · [HTTP API](https://dpdp-kit.js.org/docs/http/)
+- **Storage.** Records go into your own Postgres, MySQL, SQLite or MongoDB, through the Drizzle, Prisma or Mongoose setup you already have. [Storage](https://dpdp-kit.js.org/docs/storage/)
+
+> **Not legal advice.** dpdp-kit helps you put compliance into practice; it does not make an app compliant on its own. Section and rule references point you to the text so you can check them. Have your own lawyer review your purposes, notices and retention periods. [Who does what](https://dpdp-kit.js.org/docs/responsibility/) lists every duty in the Act and Rules, what dpdp-kit does and what your company still does.
 
 ## Node-native
 
@@ -25,18 +55,12 @@ dpdp-kit is a TypeScript library that runs **inside your Node.js process**, not 
 
 - **No separate server.** There's nothing to deploy, no sidecar to keep running, and no REST API between your code and your consent records.
 - **No hosted service.** No account, no API key, and no network calls. Personal data never leaves your infrastructure.
-- **Your own database.** Consent records go into your own Postgres, MySQL, SQLite or MongoDB, through the Drizzle, Prisma or Mongoose setup you already have (or any Postgres, MySQL or SQLite client), in the same database as the rest of your data.
+- **Your own database.** Consent records go in the same database as the rest of your data.
 - **Fits your Node stack.** Typed config, guards for Express, Hono, Fastify and NestJS, a CLI for CI, and works with ESM, `require()` and TypeScript.
 
-> **Not legal advice.** dpdp-kit helps you put compliance into practice; it does not make an app compliant on its own. Section and rule references point you to the text so you can check them. Have your own lawyer review your purposes, notices and retention periods. [Who does what](https://dpdp-kit.js.org/docs/responsibility/) lists every duty in the Act and Rules, what dpdp-kit does and what your company still does.
+## Your stack
 
-## Install
-
-```bash
-npm install dpdp-kit
-```
-
-Node.js 20.19 or later. The package is ESM-only; `require("dpdp-kit")` also works on those Node versions.
+The package is ESM-only; `require("dpdp-kit")` also works on Node.js 20.19 and later.
 
 | Your stack | Store and data access | Drift check |
 |---|---|---|
@@ -50,6 +74,8 @@ Node.js 20.19 or later. The package is ESM-only; `require("dpdp-kit")` also work
 **Start from a working app:** [`examples/`](examples/) has the same shop on Express + Prisma + Postgres, on Express + Mongoose + MongoDB, and on Next.js + SQLite with the ready-made consent screen and privacy centre, plus an Expo app with the React Native screens. A script takes each one through a year of customers, support, a breach and erasure. CI runs it on every change.
 
 ## 1. Declare your data
+
+`npx dpdp-kit init` writes a first draft from your schema. Here is what a finished one looks like:
 
 ```ts
 // dpdp.config.ts
@@ -440,6 +466,51 @@ await dpdp.breach.status(breach.id); // { report: { dueAt, hoursLeft, overdue },
 
 `dpdp.daily()` reports every open breach and its deadline, and a written Board extension can be recorded with `extend()`. dpdp-kit keeps the record and the clocks; you send the messages.
 
+## 11. Children's data
+
+<!-- TODO(verify): every API name in this section (children, tracking, verifyGuardian, guardians.*, consent.check, the guardian option on grant, the reasons) comes from the 0.7 plan. Check it against the children PRs once they merge. -->
+
+New in 0.7. Section 9 says a child's data needs a parent's or lawful guardian's verifiable consent, and bars tracking, behavioural monitoring and targeted advertising aimed at children. Turn it on in the config and mark the purposes that track:
+
+```ts
+children: {},
+purposes: {
+  lessons: { basis: "consent", retain: "while-active" },
+  ads:     { basis: "consent", retain: { afterWithdrawal: "0d" }, tracking: "targeted-advertising" },
+},
+```
+
+Your app checks the guardian; dpdp-kit records how, and when. Pass the check to `createDpdp` as `verifyGuardian`, returning `{ ok, method, ref }`, then:
+
+```ts
+await dpdp.guardians.link(childId, parentId, { kind: "parent" });
+await dpdp.guardians.verify(childId, details);          // calls verifyGuardian, records every attempt
+await dpdp.consent.grant(childId, ["lessons"], { guardian: parentId, noticeVersion: "2027-05" });
+
+await dpdp.consent.check(childId, "lessons");           // { allowed: true }
+await dpdp.consent.check(childId, "ads");               // { allowed: false, reason: "child-barred" }
+```
+
+A child's own grant doesn't count, and a guardian's counts only after a successful check. A purpose covered by the Fourth Schedule can say so with `childExempt`. Rule 10 asks you to check that the parent is an identifiable adult, not that they are the child's parent, and the docs and screens say so. `<AgeQuestion>` and `<GuardianConsent>` are ready-made screens for React and React Native.
+
+## 12. Inactivity erasure
+
+<!-- TODO(verify): every API name in this section (inactivity, activity.touch, inactivity.pending, inactivity.markWarned) comes from the 0.7 plan. Check it against the inactivity PR once it merges. -->
+
+New in 0.7. Rule 8(1)–(2) and the Third Schedule: large e-commerce, online gaming and social media platforms erase the data of people who haven't used the service for three years, after warning them at least 48 hours ahead. Whether your platform is in one of these classes is for you to decide.
+
+```ts
+inactivity: { class: "e-commerce", after: "3y", warnBefore: "7d", keep: ["account"] },
+```
+
+```ts
+await dpdp.activity.touch(userId);                    // on login; consents and rights requests count by themselves
+const due = await dpdp.inactivity.pending(100);       // [{ subjectId, eraseOn, notice }]: you send the notices
+await dpdp.inactivity.markWarned(sentIds, { channel: "email" });
+```
+
+`dpdp.daily()` erases once the period has ended and the warning is at least 48 hours old, never without a recorded warning. The fields of the `keep` purposes, such as account access, stay. A login after the warning stops it. The period starts on 13 May 2027 at the earliest.
+
 ## Storage
 
 ### Drizzle (Postgres)
@@ -448,11 +519,13 @@ Add the tables to your schema so drizzle-kit creates them:
 
 ```ts
 // schema.ts
-export { accessLog, breachNotices, breaches, consentEvents, erasureTasks, privacyNotices, rightsRequests } from "dpdp-kit/drizzle";
+export { accessLog, breachNotices, breaches, consentEvents, erasureTasks, privacyNotices, rightsRequests, subjects } from "dpdp-kit/drizzle";
 ```
 
 If you don't use drizzle-kit, run `DPDP_DDL` (exported from `dpdp-kit/drizzle`). This works with any Drizzle Postgres driver: node-postgres, postgres.js, Neon, PGlite.
 
+> **Upgrading from 0.6.x?** Nothing changes for an app that keeps its config. To use children's data or inactivity erasure, add `subjects` to your schema and generate a migration, or run `MIGRATE_0_6_DDL` once. With Prisma, add the new `DpdpSubject` model from `PRISMA_MODELS`. Other stores: see [Storage](https://dpdp-kit.js.org/docs/storage/).
+>
 > **Upgrading from 0.1.x?** Add `rightsRequests` and `erasureTasks` to your schema and generate a migration, or run `RECORDS_DDL`. `withdraw()` now schedules erasure tasks, so it needs the `dpdp_erasure_tasks` table.
 >
 > **Upgrading from 0.3.x?** Add `breaches` and `breachNotices` to your schema and generate a migration, or run `BREACH_DDL`. The audit now also warns when `fiduciary.dpo` is missing (Section 8(9), Rule 7(1)(e)).
@@ -535,6 +608,8 @@ Section 6(10) puts the burden on you: if consent is questioned in a proceeding, 
 
 ## Roadmap
 
+<!-- TODO(verify): the v0.7.0 row names verifyGuardian from the 0.7 plan. -->
+
 | Version | Adds |
 |---|---|
 | **v0.1** | Config and types, `audit` + CLI, consent records, erasure plans, Drizzle store, Express/Hono guards |
@@ -544,14 +619,15 @@ Section 6(10) puts the burden on you: if consent is questioned in a proceeding, 
 | **v0.4.0** | **Breach records** (Section 8(6), Rule 7) with the 72-hour Board report; **Prisma**, **MongoDB and Mongoose** and plain-SQL Postgres stores and data access; drift checks on Prisma schemas and Mongoose models; example apps run in CI |
 | **v0.5.0** | **Notices** that meet Rule 3, built from the config and saved as proof; **objections** to a Section 7(a) use; rights requests completed (corrections, identity checks, nominees, acknowledgements); **cross-border transfers** (Section 16); an **HTTP API** for Express, Hono and Next.js; the **evidence report**; npm releases with provenance |
 | **v0.6.0** | A ready-made **consent screen and privacy centre** for React, Next.js and React Native (`dpdp-kit/react`, `dpdp-kit/react-native`) on a typed `dpdp-kit/client`; **SQLite and MySQL** stores and data access; Next.js and Expo example apps |
-| later | Children and guardian consent (Section 9, Rule 10), inactivity erasure (Rule 8(1)–(2), Third Schedule), erasure beyond SQL (files, caches, search indexes), Consent Manager interop (Sections 6(7)–6(9), Rule 4) |
+| **v0.7.0** | **`dpdp-kit init`** writes a starter config from your schema; **children's data** (Section 9, Rules 10–12): guardian consent checked by your own `verifyGuardian()`, no tracking or targeted advertising, age and guardian screens for React and React Native; **inactivity erasure** (Rule 8(1)–(2), Third Schedule) with the 48-hour warning; a `dpdp_subjects` table for per-person status |
+| later | Erasure beyond SQL (files, caches, search indexes), Consent Manager interop (Sections 6(7)–6(9), Rule 4) |
 
 ## When the Rules apply
 
 The DPDP Rules, 2025 were published on 13 November 2025 and start in phases (Rule 1):
 
-- **Rule 4** (Consent Managers): one year after publication, November 2026.
-- **Rules 3, 5 to 16, 22 and 23**, including notices, security safeguards, breaches, retention and erasure, children, and rights requests: **18 months after publication, May 2027.**
+- **Rule 4** (Consent Managers): one year after publication, from 13 November 2026.
+- **Rules 3, 5 to 16, 22 and 23**, including notices, security safeguards, breaches, retention and erasure, children, and rights requests: **18 months after publication, from 13 May 2027.**
 
 Building this in now gives you time to test before those obligations start.
 
