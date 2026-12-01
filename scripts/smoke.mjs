@@ -126,6 +126,28 @@ if (drifted.code !== 1 || !drifted.stdout.includes("schema.users.aadhaar_number"
 }
 console.log("✔ dpdp-kit audit --schema");
 
+// 4b. init writes a config that the audit passes, importing dpdp-kit itself (inside this package,
+// so "dpdp-kit" resolves to dist/)
+{
+  const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+  const dir = mkdtempSync(".smoke-init-");
+  try {
+    const draft = execFileSync(process.execPath, ["dist/cli.js", "init", "--stdout", "--schema", "test/fixtures/schema.prisma"], { encoding: "utf8" });
+    writeFileSync(`${dir}/dpdp.config.ts`, draft);
+    const result = (() => {
+      try {
+        return { code: 0, stdout: execFileSync(process.execPath, ["dist/cli.js", "audit", "--config", `${dir}/dpdp.config.ts`, "--schema", "test/fixtures/schema.prisma"], { encoding: "utf8" }) };
+      } catch (err) {
+        return { code: err.status, stdout: String(err.stdout) };
+      }
+    })();
+    if (result.code !== 0 || !result.stdout.includes("0 error(s)")) fail(`dpdp-kit init output should pass the audit:\n${result.stdout}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+console.log("✔ dpdp-kit init");
+
 // 5. Rights request + erasure running through the built package
 {
   const { memoryData } = await import("dpdp-kit");

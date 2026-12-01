@@ -43,7 +43,7 @@ export interface Schema {
 }
 
 /** dpdp-kit's own tables (`dpdp_consent_events`…) are never checked. */
-const OWN_TABLE_PREFIX = "dpdp_";
+export const OWN_TABLE_PREFIX = "dpdp_";
 
 const matches = (column: SchemaColumn, name: string) => column.name === name || column.key === name;
 
@@ -61,10 +61,52 @@ function parseNotPersonal(entries: readonly string[] | undefined) {
   return { columns, tables };
 }
 
-function strongest(a: PersonalGuess | undefined, b: PersonalGuess | undefined) {
+export function strongest(a: PersonalGuess | undefined, b: PersonalGuess | undefined) {
   if (!a) return b;
   if (!b) return a;
   return b.confidence === "strong" && a.confidence === "weak" ? b : a;
+}
+
+/**
+ * Why erasing this column with this setting would fail, judged from the schema, or undefined if it
+ * wouldn't (or can't be told: a function value is only known when it runs). `checkSchema()` reports
+ * these as errors, and `dpdp-kit init` picks an erase setting that has none, so the two agree.
+ * - `erase-not-null`: erasing writes NULL to a NOT NULL column.
+ * - `erase-type-mismatch`: erasing writes a value of another kind (text to a number column).
+ */
+export function eraseConflict(
+  erase: EraseWith | undefined,
+  column: SchemaColumn,
+): { code: "erase-not-null" } | { code: "erase-type-mismatch"; value: string | number | boolean; kind: "string" | "number" | "boolean"; columnType: string } | undefined {
+  const fixed = erase === undefined || erase === "null" ? null : erase === "redact" ? REDACTED : typeof erase.value === "function" ? undefined : erase.value;
+  if (fixed === undefined) return undefined; // a function: checked when it runs
+  if (fixed === null) return column.notNull ? { code: "erase-not-null" } : undefined;
+  const kind = typeof fixed as "string" | "number" | "boolean";
+  if (column.type && column.type !== "other" && column.type !== kind) return { code: "erase-type-mismatch", value: fixed, kind, columnType: column.type };
+  return undefined;
+}
+
+/**
+ * An erase setting that the column can't take fails only when the task runs, which is often a year
+ * after the withdrawal (Rule 8(3)). Catch it now, from the schema.
+ */
+function checkEraseAgainstColumn(erase: EraseWith | undefined, column: SchemaColumn, path: string, where: string, issues: Issue[]) {
+  const conflict = eraseConflict(erase, column);
+  if (conflict?.code === "erase-not-null") {
+    issues.push({
+      level: "error",
+      code: "erase-not-null",
+      path,
+      message: `${where} is NOT NULL, so erasing it to NULL will fail. Set erase: "redact" for text, or erase: { value: … } with something the column accepts.`,
+    });
+  } else if (conflict?.code === "erase-type-mismatch") {
+    issues.push({
+      level: "error",
+      code: "erase-type-mismatch",
+      path,
+      message: `${where} holds ${conflict.columnType} values, but erase writes a ${conflict.kind} (${JSON.stringify(conflict.value)}). Use erase: { value: … } with a ${conflict.columnType}.`,
+    });
+  }
 }
 
 /**
@@ -73,35 +115,6 @@ function strongest(a: PersonalGuess | undefined, b: PersonalGuess | undefined) {
  *   warnings), so a new `phone` column can't ship without a purpose;
  * - data map entries whose table or column no longer exists, so the map can't go stale.
  */
-/**
- * An erase setting that the column can't take fails only when the task runs, which is often a year
- * after the withdrawal (Rule 8(3)). Catch it now, from the schema.
- */
-function checkEraseAgainstColumn(erase: EraseWith | undefined, column: SchemaColumn, path: string, where: string, issues: Issue[]) {
-  const fixed = erase === undefined || erase === "null" ? null : erase === "redact" ? REDACTED : typeof erase.value === "function" ? undefined : erase.value;
-  if (fixed === undefined) return; // a function: checked when it runs
-  if (fixed === null) {
-    if (column.notNull) {
-      issues.push({
-        level: "error",
-        code: "erase-not-null",
-        path,
-        message: `${where} is NOT NULL, so erasing it to NULL will fail. Set erase: "redact" for text, or erase: { value: … } with something the column accepts.`,
-      });
-    }
-    return;
-  }
-  const kind = typeof fixed as "string" | "number" | "boolean";
-  if (column.type && column.type !== "other" && column.type !== kind) {
-    issues.push({
-      level: "error",
-      code: "erase-type-mismatch",
-      path,
-      message: `${where} holds ${column.type} values, but erase writes a ${kind} (${JSON.stringify(fixed)}). Use erase: { value: … } with a ${column.type}.`,
-    });
-  }
-}
-
 export function checkSchema(config: DpdpConfig<string>, schema: Schema): Issue[] {
   const issues: Issue[] = [];
   const byName = new Map<string, SchemaTable>();

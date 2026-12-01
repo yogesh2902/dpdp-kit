@@ -11,7 +11,13 @@ npm install dpdp-kit
 
 ## 2. Declare your data
 
-Create `dpdp.config.ts` at the root of your project. List each purpose you hold personal data for, then map each personal field to its purposes:
+Write a first draft of `dpdp.config.ts` from your Drizzle, Prisma or Mongoose schema:
+
+```bash
+npx dpdp-kit init
+```
+
+It maps the columns that look personal to one purpose, and marks with a TODO what only you can decide. See [Start with init](../audit/#start-with-init). Then list each purpose you really hold personal data for, and map each personal field to its purposes:
 
 ```ts
 // dpdp.config.ts

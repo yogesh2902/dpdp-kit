@@ -1,14 +1,21 @@
 #!/usr/bin/env node
+import { runInit } from "./init.js";
 import { runAudit, runEvidence, runSafeguards } from "./run-audit.js";
 
 const HELP = `dpdp-kit — DPDP Act tooling for Node.js
 
 Usage:
+  dpdp-kit init [--schema <file>] [--out <file>] [--stdout] [--force]
   dpdp-kit audit [--config <file>] [--schema <file>] [--strict] [--format text|github]
   dpdp-kit safeguards [--config <file>] [--strict]
   dpdp-kit evidence [--config <file>] [--static] [--format markdown|json] [--out <file>]
 
-  Checks your data map and purposes. With --schema, also compares the data map with your
+  init writes a starter dpdp.config.ts from your schema: personal-looking columns mapped to one
+  purpose, with TODOs where you have to decide. Without --schema it looks for prisma/schema.prisma,
+  prisma/schema/, the schema in drizzle.config.*, src/db/schema.ts and src/models.ts. It won't
+  overwrite a config unless you pass --force; --stdout prints the config instead.
+
+  audit checks your data map and purposes. With --schema, also compares the data map with your
   Drizzle, Prisma or Mongoose schema: personal-looking columns missing from the map, map entries that no
   longer exist, and erase settings a column can't take.
 
@@ -31,7 +38,7 @@ Options:
 
 const [command, ...rest] = process.argv.slice(2);
 
-const commands: Record<string, typeof runAudit> = { audit: runAudit, safeguards: runSafeguards, evidence: runEvidence };
+const commands: Record<string, typeof runAudit> = { init: runInit, audit: runAudit, safeguards: runSafeguards, evidence: runEvidence };
 const run = command !== undefined && Object.hasOwn(commands, command) ? commands[command] : undefined;
 
 if (run) {

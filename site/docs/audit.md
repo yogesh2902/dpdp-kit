@@ -1,7 +1,31 @@
 ---
 title: Audit and CI
-description: Fail the build when the data map is wrong, or when it drifts from your database.
+description: Start a config from your schema, then fail the build when the data map is wrong or drifts from your database.
 ---
+
+## Start with init
+
+No config yet? `init` reads your schema and writes a first draft of `dpdp.config.ts`:
+
+```bash
+npx dpdp-kit init                                  # finds the schema itself
+npx dpdp-kit init --schema prisma/schema.prisma    # or say where it is
+```
+
+Without `--schema` it looks, in order, for `prisma/schema.prisma` or a `prisma/schema/` folder, the `schema` in `drizzle.config.*`, `src/db/schema.ts` and `src/models.ts`.
+
+The draft maps every column whose name looks personal, the same way the [drift check](#catch-schema-drift) recognises them:
+
+- **One purpose to start**, `account`, with `basis: "consent"` and a TODO description. Which purposes you have, and whether each rests on consent or a legitimate use, is your company's decision. Split it up and change it.
+- **Whose rows they are.** A users, customers or members table uses its own `id`. Other tables use a `user_id`, `customer_id`, `member_id` or `owner_id` column, or a foreign key to the users table. A table with personal columns and none of these is left commented out with a TODO.
+- **Clear cases** (phone, email, Aadhaar, date of birth) are mapped with their category. Columns that are personal only sometimes, like `name` or `city`, are mapped with `// TODO: confirm`. In a table with no subject column they go in `notPersonal` with a TODO instead.
+- **Erase settings the column can take**, by the same check the audit runs: `"redact"` for a `NOT NULL` text column, a placeholder per person for a `NOT NULL` email, which is often `UNIQUE` too.
+- **`childSignal: true`** on date of birth and age columns.
+- The fiduciary name from `package.json`, and `minimumRetention: "1y"`.
+
+`dpdp-kit audit --schema` on the same schema then reports no errors. It still warns about what only you can fill in: grievance and DPO contacts, how people make requests, your security safeguards, and how high-risk fields such as Aadhaar numbers are protected. Those warnings are the to-do list.
+
+`init` won't overwrite a config: pass `--force` to replace it, `--out <file>` to write somewhere else, or `--stdout` to print the draft.
 
 ## Run the audit
 
