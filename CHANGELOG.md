@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1
+
+**Easier to find on npm.** More `keywords` in `package.json`: the stacks dpdp-kit supports (Express, Next.js, NestJS, Fastify, Hono, React, React Native, Expo, MySQL, SQLite, TypeScript) and the terms people search for (Aadhaar, PII, personal data, consent management, privacy notice, audit, CLI, GitHub Action). No changes to the library.
+
 ## 0.6.0
 
 **From the database to the consent screen.** A ready-made consent screen and privacy centre for React, Next.js and React Native, a typed client for the HTTP API, and stores on SQLite and MySQL. A 0.5 app that changes nothing keeps working; the one deliberate change is that warnings added in 0.5 now fail `--strict`, as 0.5 announced.
