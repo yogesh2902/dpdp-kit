@@ -7,7 +7,6 @@ dpdp-kit is growing from a backend toolkit into a full-stack one: the same `dpdp
 
 ## Shipped
 
-<!-- TODO(verify): the 0.7.0 row follows the 0.7 plan (verifyGuardian, the screens). Check it, and link children's data and inactivity erasure to their docs pages, once those PRs merge. -->
 
 | Version | Adds |
 |---|---|
@@ -18,7 +17,7 @@ dpdp-kit is growing from a backend toolkit into a full-stack one: the same `dpdp
 | **0.4.0** | [Breach records](../breaches/) (Section 8(6), Rule 7) with the 72-hour Board report; [Prisma, MongoDB and Mongoose](../storage/) stores and data access; drift checks on Prisma schemas and Mongoose models; [example apps](https://github.com/yogesh2902/dpdp-kit/tree/main/examples) run in CI |
 | **0.5.0** | [Notices](../notices/) that meet Rule 3, built from the config and saved as proof; [objections](../objections/) to a Section 7(a) use; [rights requests](../rights/) completed (corrections, identity checks, nominees, acknowledgements); [cross-border transfers](../transfers/) (Section 16); an [HTTP API](../http/) for Express, Hono and Next.js; the [evidence report](../evidence/); npm releases with provenance |
 | **0.6.0** | A ready-made consent screen and privacy centre for [React](../react/) and [React Native](../react-native/), on a typed [client](../client/) for the HTTP API; [SQLite and MySQL](../storage/) stores and data access; Next.js and Expo example apps; a contract test suite that every store passes |
-| **0.7.0** | [`dpdp-kit init`](../audit/#start-with-init) writes a starter config from your schema; children's data (Section 9, Rules 10–12): guardian consent checked by your own `verifyGuardian()` and recorded, no tracking or targeted advertising, age and guardian consent screens for React and React Native; inactivity erasure (Rule 8(1)–(2), Third Schedule) with the 48-hour warning; a `dpdp_subjects` table for per-person status |
+| **0.7.0** | [`dpdp-kit init`](../audit/#start-with-init) writes a starter config from your schema; [children's data](../children/) (Section 9, Rules 10–12): guardian consent checked by your own `verifyGuardian()` and recorded, no tracking or targeted advertising, age and guardian consent screens for React and React Native; [inactivity erasure](../inactivity/) (Rule 8(1)–(2), Third Schedule) with the 48-hour warning; a `dpdp_subjects` table for per-person status |
 
 ## Later
 

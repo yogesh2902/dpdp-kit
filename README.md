@@ -36,13 +36,11 @@ Each problem shows up on the pull request where it was made. The [full workflow]
 
 ## What it does
 
-<!-- TODO(verify): the Children's data and Inactivity erasure lines, and the docs pages they link to, follow the 0.7 plan. Check them once those PRs merge. -->
-
 - **Data map and CI.** One typed `dpdp.config.ts` says why you hold each piece of personal data; a misspelt purpose is a type error. `audit --schema` fails the build when a new column looks personal but has no purpose, or the map points at a column that's gone. [Audit and CI](https://dpdp-kit.js.org/docs/audit/)
 - **Consent and notices.** Each person's grants and withdrawals form a hash chain that shows tampering, with the notice version and language they saw. The Rule 3 notice is built from the config, in English and the Eighth Schedule languages you supply, and saved as proof. [Consent](https://dpdp-kit.js.org/docs/consent/) · [Notices](https://dpdp-kit.js.org/docs/notices/) · [Objections](https://dpdp-kit.js.org/docs/objections/)
 - **Rights and erasure.** Access, correction, erasure, grievances and nominees (Sections 11–14), each with a due date. Withdrawals and account deletions become erasure plans that respect legal holds and the one-year rule (Rule 8(3)); a retention runner carries them out and tells your processors. [Rights](https://dpdp-kit.js.org/docs/rights/) · [Erasure](https://dpdp-kit.js.org/docs/erasure/)
-- **Children's data (new in 0.7).** A child's own consent doesn't count: only a guardian's, after your `verifyGuardian()` check passes, and the kit records how and when it was checked. Tracking and targeted advertising are refused for children (Section 9(3)), with the Fourth Schedule exemptions per purpose. Age and guardian consent screens for React and React Native. [Children's data](https://dpdp-kit.js.org/docs/children/)
-- **Inactivity erasure (new in 0.7).** For the e-commerce, online gaming and social media platforms in the Third Schedule: track when each person was last active, draft the 48-hour warning for you to send, and erase after three years without activity, never without a recorded warning (Rule 8(1)–(2)). [Inactivity erasure](https://dpdp-kit.js.org/docs/inactivity/)
+- **Children's data (new in 0.7).** A child's own consent doesn't count. Only the consents of their linked guardian count, once your `verifyGuardian()` check has passed, and the kit records how and when it was checked. Tracking and targeted advertising are refused for children (Section 9(3)), with the Fourth Schedule exemptions per purpose. Age and guardian consent screens for React and React Native. [Children's data](https://dpdp-kit.js.org/docs/children/)
+- **Inactivity erasure (new in 0.7).** For the e-commerce, online gaming and social media platforms in the Third Schedule: track when each person was last active, draft the warning for you to send, and erase once three years without activity have passed and the warning is at least 48 hours old, never without a recorded warning (Rule 8(1)–(2)). [Inactivity erasure](https://dpdp-kit.js.org/docs/inactivity/)
 - **Security, breaches and evidence.** An access log with a daily review and a year's retention (Rule 6); encryption, tokens and masking for Aadhaar, PAN and other identifiers; breach records with the Board's 72-hour report (Section 8(6), Rule 7); and one evidence report of all of it. [Security](https://dpdp-kit.js.org/docs/security/) · [Breaches](https://dpdp-kit.js.org/docs/breaches/) · [Evidence](https://dpdp-kit.js.org/docs/evidence/)
 - **Frontend screens.** An HTTP API for Express, Hono and Next.js, a typed client, and a ready-made consent screen and privacy centre for React, Next.js and React Native. Route guards for Express, Hono, Fastify and NestJS. [React](https://dpdp-kit.js.org/docs/react/) · [React Native](https://dpdp-kit.js.org/docs/react-native/) · [HTTP API](https://dpdp-kit.js.org/docs/http/)
 - **Storage.** Records go into your own Postgres, MySQL, SQLite or MongoDB, through the Drizzle, Prisma or Mongoose setup you already have. [Storage](https://dpdp-kit.js.org/docs/storage/)
@@ -429,14 +427,14 @@ dpdp.on("access.logged", ({ entries }) => {
 });
 ```
 
-Events: `consent.granted`, `consent.withdrawn`, `erasure.scheduled`, `retention.ran`, `rights.opened`, `rights.closed`, `access.logged`. Listeners run after the change is saved and after the call returns, and a listener that throws can't break it: errors go to `onListenerError` (default `console.error`). For work that must happen exactly once, like telling a vendor to erase, use processor hooks and the retention runner instead.
+Events include `consent.granted`, `consent.withdrawn`, `erasure.scheduled`, `retention.ran`, `rights.opened`, `rights.closed` and `access.logged`; from 0.7, `inactivity.scheduled`, `inactivity.cancelled`, `subject.age-set`, `guardian.linked`, `guardian.verified` and `subject.came-of-age`. [The full list](https://dpdp-kit.js.org/docs/events/). Listeners run after the change is saved and after the call returns, and a listener that throws can't break it: errors go to `onListenerError` (default `console.error`). For work that must happen exactly once, like telling a vendor to erase, use processor hooks and the retention runner instead.
 
 ## 9. Daily upkeep
 
 One call does the jobs that must happen on time: carry out due erasure, prune access logs older than a year, review the last day of access, and list overdue rights requests.
 
 ```ts
-const report = await dpdp.daily(); // { retention, accessPruned, review, overdueRequests, skipped }
+const report = await dpdp.daily(); // { retention, accessPruned, review, overdueRequests, skipped, inactivity?, children? }
 
 // schedule it in-process, with no dependencies:
 import { startDaily } from "dpdp-kit/schedule";
@@ -468,34 +466,37 @@ await dpdp.breach.status(breach.id); // { report: { dueAt, hoursLeft, overdue },
 
 ## 11. Children's data
 
-<!-- TODO(verify): every API name in this section (children, tracking, verifyGuardian, guardians.*, consent.check, the guardian option on grant, the reasons) comes from the 0.7 plan. Check it against the children PRs once they merge. -->
-
-New in 0.7. Section 9 says a child's data needs a parent's or lawful guardian's verifiable consent, and bars tracking, behavioural monitoring and targeted advertising aimed at children. Turn it on in the config and mark the purposes that track:
+New in 0.7. Section 9 says a child's data needs the verifiable consent of a parent or lawful guardian, and bars tracking, behavioural monitoring and targeted advertising aimed at children. Turn it on in the config and mark the purposes that track:
 
 ```ts
 children: {},
 purposes: {
-  lessons: { basis: "consent", retain: "while-active" },
+  lessons: { basis: "consent", retain: "while-active", tracking: false },
   ads:     { basis: "consent", retain: { afterWithdrawal: "0d" }, tracking: "targeted-advertising" },
 },
 ```
 
-Your app checks the guardian; dpdp-kit records how, and when. Pass the check to `createDpdp` as `verifyGuardian`, returning `{ ok, method, ref }`, then:
+Record who is a child, link their guardian, and check the guardian with your own code. Pass the check to `createDpdp` as `verifyGuardian`; it returns `{ ok, method, ref }`, and dpdp-kit records the method, the result and the time:
 
 ```ts
+await dpdp.guardians.setAge(childId, { status: "child", adultOn: "2031-04-05", basis: "date-of-birth" });
 await dpdp.guardians.link(childId, parentId, { kind: "parent" });
-await dpdp.guardians.verify(childId, details);          // calls verifyGuardian, records every attempt
-await dpdp.consent.grant(childId, ["lessons"], { guardian: parentId, noticeVersion: "2027-05" });
+await dpdp.guardians.verify(childId, { token });        // calls verifyGuardian, records every attempt
+await dpdp.consent.grant(childId, ["lessons"], { guardian: parentId });
 
 await dpdp.consent.check(childId, "lessons");           // { allowed: true }
 await dpdp.consent.check(childId, "ads");               // { allowed: false, reason: "child-barred" }
 ```
 
-A child's own grant doesn't count, and a guardian's counts only after a successful check. A purpose covered by the Fourth Schedule can say so with `childExempt`. Rule 10 asks you to check that the parent is an identifiable adult, not that they are the child's parent, and the docs and screens say so. `<AgeQuestion>` and `<GuardianConsent>` are ready-made screens for React and React Native.
+- **Only the current guardian counts.** A child's own grant doesn't, and neither does a guardian's until `verify()` has succeeded. Link a different guardian and the old one's grants stop counting.
+- **Tracking is never allowed for a child**, even with a guardian's consent. A purpose covered by the Fourth Schedule says so with `childExempt`.
+- **Adults with a lawful guardian** (Rule 11, `status: "guarded-adult"`) need their guardian's consent for every consent purpose. Section 9(3) and the Fourth Schedule apply to children only.
+- **A ward can't change their own age record.** Only your code, with `setAge()`, records someone as an adult early, and that needs an `override` with the reason.
+- **The check proves an adult, not a parent.** Rule 10 asks you to check that the person is an identifiable adult. It doesn't ask you to prove they are the child's parent, and dpdp-kit doesn't claim to. Decide how you accept that someone is the parent, and say so in your notice.
+
+`<AgeQuestion>` and `<GuardianConsent>` are ready-made screens for React and React Native.
 
 ## 12. Inactivity erasure
-
-<!-- TODO(verify): every API name in this section (inactivity, activity.touch, inactivity.pending, inactivity.markWarned) comes from the 0.7 plan. Check it against the inactivity PR once it merges. -->
 
 New in 0.7. Rule 8(1)–(2) and the Third Schedule: large e-commerce, online gaming and social media platforms erase the data of people who haven't used the service for three years, after warning them at least 48 hours ahead. Whether your platform is in one of these classes is for you to decide.
 
@@ -509,7 +510,7 @@ const due = await dpdp.inactivity.pending(100);       // [{ subjectId, eraseOn, 
 await dpdp.inactivity.markWarned(sentIds, { channel: "email" });
 ```
 
-`dpdp.daily()` erases once the period has ended and the warning is at least 48 hours old, never without a recorded warning. The fields of the `keep` purposes, such as account access, stay. A login after the warning stops it. The period starts on 13 May 2027 at the earliest.
+`dpdp.daily()` schedules erasure when the three years are up, or 48 hours after the recorded warning if that's later, and never without a recorded warning. The fields of the `keep` purposes, such as account access, stay. A login after the warning stops it. The period starts on 13 May 2027 at the earliest.
 
 ## Storage
 
@@ -607,8 +608,6 @@ Section 6(10) puts the burden on you: if consent is questioned in a proceeding, 
 - **Limitation:** deleting the *latest* events leaves a shorter chain that still verifies. To catch that, save `history().at(-1).hash` somewhere the database admin can't change, such as your logs or another system, and compare.
 
 ## Roadmap
-
-<!-- TODO(verify): the v0.7.0 row names verifyGuardian from the 0.7 plan. -->
 
 | Version | Adds |
 |---|---|
