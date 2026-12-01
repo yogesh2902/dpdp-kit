@@ -160,6 +160,7 @@ export {
   inactivityBounds,
   inactivityStatus,
   MIN_WARNING_HOURS,
+  INACTIVITY_REASON_KEY,
   RULES_COMMENCE,
   warningNotice,
 } from "./inactivity.js";
