@@ -259,6 +259,12 @@ describe("Mongoose", () => {
     const codes = checkSchema(shopConfig, mongooseSchema([Lead, ...Object.values(models)])).map((i) => `${i.level}:${i.path}`);
     expect(codes).toEqual(["error:schema.leads.email", "error:schema.leads.profile.aadhaarNumber"]); // "company" alone isn't personal
     expect(mongooseSchema(m).tables.map((t) => t.name)).toEqual(["leads"]);
+
+    // notPersonal names nested paths in full, by collection or model name; ones that are gone are stale.
+    const ignored = { ...shopConfig, notPersonal: [...(shopConfig.notPersonal ?? []), "leads.email", "Lead.profile.aadhaarNumber", "leads.profile.gone"] };
+    const left = checkSchema(ignored, mongooseSchema([Lead, ...Object.values(models)]));
+    expect(left.map((i) => `${i.level}:${i.code}`)).toEqual(["warning:stale-not-personal"]);
+    expect(left[0]!.message).toContain('"leads.profile.gone"');
   });
 
   it("runs on a Mongoose connection, created before it connects", async () => {

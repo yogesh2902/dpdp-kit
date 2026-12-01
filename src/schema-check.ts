@@ -47,18 +47,21 @@ export const OWN_TABLE_PREFIX = "dpdp_";
 
 const matches = (column: SchemaColumn, name: string) => column.name === name || column.key === name;
 
-function parseNotPersonal(entries: readonly string[] | undefined) {
-  const columns = new Set<string>();
-  const tables = new Set<string>();
-  for (const entry of entries ?? []) {
-    const dot = entry.lastIndexOf(".");
-    if (dot <= 0) continue;
-    const table = entry.slice(0, dot);
-    const column = entry.slice(dot + 1);
-    if (column === "*") tables.add(table);
-    else columns.add(`${table}.${column}`);
+/**
+ * The table and column a `notPersonal` entry names, or undefined if it names nothing. Column names
+ * can hold dots (nested Mongoose paths: `users.address.city`), so each dot is tried as the split,
+ * left to right, until one names a real table and column.
+ */
+function resolveNotPersonal(entry: string, byName: Map<string, SchemaTable>): { table: SchemaTable; column?: SchemaColumn } | undefined {
+  for (let dot = entry.indexOf("."); dot > 0; dot = entry.indexOf(".", dot + 1)) {
+    const table = byName.get(entry.slice(0, dot));
+    const columnName = entry.slice(dot + 1);
+    if (!table) continue;
+    if (columnName === "*") return { table };
+    const column = table.columns.find((c) => matches(c, columnName));
+    if (column) return { table, column };
   }
-  return { columns, tables };
+  return undefined;
 }
 
 export function strongest(a: PersonalGuess | undefined, b: PersonalGuess | undefined) {
@@ -163,14 +166,13 @@ export function checkSchema(config: DpdpConfig<string>, schema: Schema): Issue[]
   }
 
   // 2. notPersonal entries must still point at something.
-  const ignore = parseNotPersonal(config.notPersonal);
+  const ignoredTables = new Set<SchemaTable>();
+  const ignoredColumns = new Set<SchemaColumn>();
   for (const entry of config.notPersonal ?? []) {
-    const dot = entry.lastIndexOf(".");
-    const tableName = entry.slice(0, Math.max(dot, 0));
-    const columnName = entry.slice(dot + 1);
-    const table = byName.get(tableName);
-    const exists = table && (columnName === "*" || table.columns.some((c) => matches(c, columnName)));
-    if (!exists) {
+    const found = resolveNotPersonal(entry, byName);
+    if (found?.column) ignoredColumns.add(found.column);
+    else if (found) ignoredTables.add(found.table);
+    else {
       issues.push({
         level: "warning",
         code: "stale-not-personal",
@@ -182,13 +184,10 @@ export function checkSchema(config: DpdpConfig<string>, schema: Schema): Issue[]
 
   // 3. Every column that looks personal must be in the data map or in notPersonal.
   for (const table of new Set(byName.values())) {
-    const tableNames = table.key ? [table.name, table.key] : [table.name];
-    if (table.name.startsWith(OWN_TABLE_PREFIX) || tableNames.some((t) => ignore.tables.has(t))) continue;
+    if (table.name.startsWith(OWN_TABLE_PREFIX) || ignoredTables.has(table)) continue;
     const known = mapped.get(table.name) ?? [];
     for (const column of table.columns) {
-      if (known.includes(column)) continue;
-      const columnNames = column.key ? [column.name, column.key] : [column.name];
-      if (tableNames.some((t) => columnNames.some((c) => ignore.columns.has(`${t}.${c}`)))) continue;
+      if (known.includes(column) || ignoredColumns.has(column)) continue;
       const guess = strongest(guessPersonal(column.name), column.key ? guessPersonal(column.key) : undefined);
       if (!guess) continue;
       issues.push({

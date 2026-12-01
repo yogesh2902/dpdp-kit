@@ -157,6 +157,20 @@ model Product {
   });
 });
 
+describe("dpdp-kit init: nested Mongoose paths", () => {
+  it("lists each nested path of a collection with no subject in notPersonal, and the audit accepts them", async () => {
+    const { Mongoose } = await import("mongoose");
+    const { mongooseSchema } = await import("../src/mongodb.js");
+    const m = new Mongoose();
+    m.model("Lead", new m.Schema({ email: String, profile: { phone: String, city: String } }), "leads");
+    const schema = mongooseSchema(m);
+    const text = initConfig(schema, { name: "Acme" });
+    expect(text).toContain('notPersonal: ["leads.email", "leads.profile.phone", "leads.profile.city"],');
+    const config = await loadConfig(save(text));
+    expect([...audit(config), ...checkSchema(config, schema)].filter((i) => i.level === "error" || i.code === "stale-not-personal")).toEqual([]);
+  });
+});
+
 describe("dpdp-kit init: the command", () => {
   const prismaApp = () => {
     const dir = tmp();

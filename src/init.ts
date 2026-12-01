@@ -111,11 +111,7 @@ export function planInit(schema: Schema): InitPlan {
     }
     if (fields.length === 0) continue;
     plan.tables.push({ table, ...(subject ? { subject } : {}), fields });
-    if (!subject) {
-      // Nested Mongoose paths (`address.city`) can't be named one by one in notPersonal.
-      const nested = fields.some((f) => f.column.name.includes("."));
-      plan.notPersonal.push(...(nested ? [`${table.name}.*`] : fields.map((f) => `${table.name}.${f.column.name}`)));
-    }
+    if (!subject) plan.notPersonal.push(...fields.map((f) => `${table.name}.${f.column.name}`));
   }
   return plan;
 }
