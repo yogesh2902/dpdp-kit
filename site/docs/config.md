@@ -127,3 +127,17 @@ rights: {
 ## notice
 
 Links for the privacy notice, and translations. With it, dpdp-kit builds the notice from your purposes and fields, and `consent.grant()` records the version each person saw. See [Notices](../notices/).
+
+## inactivity
+
+Only for the classes of the Third Schedule: erase the data of people inactive for three years, after warning them (Rule 8(1)–(2)). Which class you are in is your own declaration.
+
+```ts
+inactivity: {
+  class: "e-commerce",          // or "online-gaming", "social-media"
+  keep: ["account", "wallet"],  // purposes whose data stays: account access and virtual tokens
+  // after: "3y", warnBefore: "7d"
+},
+```
+
+The audit fails when `after` is over three years or `warnBefore` under 48 hours. See [Inactivity erasure](../inactivity/).

@@ -340,10 +340,13 @@ export function postgresStore(query: SqlQuery): DpdpStore & AccessLogStore & Bre
       );
     },
     async listInactive(filter) {
+      const after = filter.after
+        ? ` AND (last_active_at > $4::timestamptz OR (last_active_at = $4::timestamptz AND subject_id > $5::text))`
+        : "";
       const rows = await query(
-        `SELECT ${SUBJECT_SELECT} FROM dpdp_subjects WHERE last_active_at < $1::timestamptz AND ${WARNED} = $2::boolean
+        `SELECT ${SUBJECT_SELECT} FROM dpdp_subjects WHERE last_active_at < $1::timestamptz AND ${WARNED} = $2::boolean${after}
          ORDER BY last_active_at ASC, subject_id ASC LIMIT $3::int`,
-        [filter.before, filter.warned, filter.limit],
+        [filter.before, filter.warned, filter.limit, ...(filter.after ? [filter.after.lastActiveAt, filter.after.subjectId] : [])],
       );
       return rows.map(subjectFromRow);
     },

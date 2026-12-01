@@ -1,5 +1,5 @@
 import { type DpdpConfig, LEGITIMATE_USES, type Retention } from "./config.js";
-import { durationMs, isDuration } from "./duration.js";
+import { type Duration, durationMs, isDuration } from "./duration.js";
 import { isNoticeLanguage } from "./languages.js";
 import { ENGLISH_WORDING, type NoticeWording, REQUIRED_PLACEHOLDERS } from "./notice.js";
 import { guessPersonal } from "./personal.js";
@@ -59,7 +59,13 @@ export interface Issue {
     | "notice-description-missing"
     | "notice-label-missing"
     | "notice-translation-incomplete"
-    | "invalid-notice-language";
+    | "invalid-notice-language"
+    // Rule 8(1)–(2) and the Third Schedule: inactivity erasure, when config.inactivity is set
+    | "invalid-inactivity-class"
+    | "inactivity-period-too-long"
+    | "inactivity-warning-too-short"
+    | "inactivity-warning-too-long"
+    | "inactivity-keep-empty";
   /** Where in the config (`data.users.fields.phone`), or in the schema (`schema.users.phone`). */
   path: string;
   message: string;
@@ -339,6 +345,7 @@ export function audit(config: DpdpConfig<string>): Issue[] {
   checkErase(config, issues);
   checkTransfers(config, issues);
   checkNotice(config, issues);
+  checkInactivity(config, issues);
 
   return issues;
 }
@@ -587,5 +594,72 @@ function checkNotice(config: DpdpConfig<string>, issues: Issue[]) {
       if (typeof text !== "string" || text.trim() === "") incomplete(`wording.${key}`, `Translate this sentence: ${JSON.stringify(ENGLISH_WORDING[key])}.`);
       else if (needs && !text.includes(needs)) incomplete(`wording.${key}`, `Keep ${needs} in this sentence, so the notice still shows it.`);
     }
+  }
+}
+
+const INACTIVITY_CLASSES: Record<string, string> = {
+  "e-commerce": "an e-commerce entity with at least two crore registered users in India",
+  "online-gaming": "an online gaming intermediary with at least fifty lakh registered users in India",
+  "social-media": "a social media intermediary with at least two crore registered users in India",
+};
+
+/** Rule 8(1)–(2) and the Third Schedule: only when the config sets `inactivity`. */
+function checkInactivity(config: DpdpConfig<string>, issues: Issue[]) {
+  const inactivity = config.inactivity;
+  if (!inactivity) return;
+  const what = INACTIVITY_CLASSES[inactivity.class as string];
+  if (!what) {
+    issues.push({
+      level: "error",
+      code: "invalid-inactivity-class",
+      path: "inactivity.class",
+      message: `Use "e-commerce", "online-gaming" or "social-media": the classes of the Third Schedule, counted by registered users in India. Which one applies is your own declaration.`,
+    });
+  }
+  const duration = (value: unknown, name: string, fallback: string): number | undefined => {
+    if (value === undefined) return durationMs(fallback as Duration);
+    if (isDuration(value)) return durationMs(value);
+    issues.push({ level: "error", code: "invalid-duration", path: `inactivity.${name}`, message: `${JSON.stringify(value)} is not a duration. Use e.g. "${fallback}".` });
+    return undefined;
+  };
+  const after = duration(inactivity.after, "after", "3y");
+  const warnBefore = duration(inactivity.warnBefore, "warnBefore", "7d");
+  if (after !== undefined && after > durationMs("3y")) {
+    issues.push({
+      level: "error",
+      code: "inactivity-period-too-long",
+      path: "inactivity.after",
+      message: `The Third Schedule sets three years from when the person last approached you, or from 13 May 2027 if later. Use "3y" or less.`,
+    });
+  }
+  if (warnBefore !== undefined && warnBefore < durationMs("48h")) {
+    issues.push({
+      level: "error",
+      code: "inactivity-warning-too-short",
+      path: "inactivity.warnBefore",
+      message: `Rule 8(2) requires telling the person at least 48 hours before their data is erased. Use "48h" or more; the default is "7d".`,
+    });
+  } else if (warnBefore !== undefined && after !== undefined && warnBefore >= after) {
+    issues.push({
+      level: "error",
+      code: "inactivity-warning-too-long",
+      path: "inactivity.warnBefore",
+      message: `The warning must come after the person's last activity: make warnBefore shorter than after.`,
+    });
+  }
+  const keep: readonly string[] = Array.isArray(inactivity.keep) ? inactivity.keep : [];
+  for (const p of keep) {
+    if (!config.purposes[p]) {
+      issues.push({ level: "error", code: "unknown-purpose", path: "inactivity.keep", message: `Unknown purpose ${JSON.stringify(p)}. Declare it under \`purposes\` or fix the spelling.` });
+    }
+  }
+  if (keep.length === 0) {
+    issues.push({
+      level: "warning",
+      code: "inactivity-keep-empty",
+      path: "inactivity.keep",
+      message: `Nothing is kept, so a person who comes back after three years can't sign in to their account. The Third Schedule lets you keep what they need to access their account and any virtual token you issued (a wallet balance, a gift card): list those purposes in keep. You declared ${what ?? "a class of the Third Schedule"}; that is your own declaration.`,
+      since: "0.7",
+    });
   }
 }

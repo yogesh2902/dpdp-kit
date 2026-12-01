@@ -4,6 +4,7 @@ import type { AccessFinding, AccessFindingKind } from "./access.js";
 import { audit, type Issue } from "./audit.js";
 import type { BreachStatus } from "./breach.js";
 import type { DpdpConfig, FiduciaryDef, LegalHold, Retention } from "./config.js";
+import type { InactivityEvidence } from "./inactivity.js";
 import type { NoticeKind } from "./notice.js";
 import type { NoticeLanguage } from "./languages.js";
 import type { RequestStatus, RequestType, RightsRequest } from "./records.js";
@@ -53,6 +54,8 @@ export interface EvidenceReport {
   erasure?: TaskCounts | Unavailable;
   access?: { scanned: number; findings: Partial<Record<AccessFindingKind, number>>; examples: AccessFinding[] } | Unavailable;
   breaches?: BreachStatus[] | Unavailable;
+  /** With `config.inactivity`: warnings and erasure after inactivity (Rule 8(1)–(2)). */
+  inactivity?: InactivityEvidence;
   /** What needs attention, in plain words. Empty when nothing does. */
   gaps: string[];
 }
@@ -135,6 +138,9 @@ export function gapsOf(r: EvidenceReport): string[] {
   }
   if (r.breaches && !isUnavailable(r.breaches)) {
     for (const b of r.breaches) for (const t of b.todo) gaps.push(`Breach ${b.id}: ${t}`);
+  }
+  if (r.inactivity && r.inactivity.warningsOverdue > 0) {
+    gaps.push(`${r.inactivity.warningsOverdue} inactivity warning(s) overdue: these people can no longer be told 48 hours before their period ends (Rule 8(2))`);
   }
   return gaps;
 }
@@ -292,6 +298,21 @@ export function formatEvidence(r: EvidenceReport): string {
               `${x.people.sent} of ${x.people.total}`,
             ]),
           ),
+    );
+  }
+
+  if (r.inactivity) {
+    const i = r.inactivity;
+    section(
+      "Erasure after inactivity (Rule 8(1)–(2), Third Schedule)",
+      [
+        `- Class declared: ${i.class}`,
+        `- Erased after ${i.after} without activity, warned ${i.warnBefore} before; kept: ${i.keep.join(", ") || "nothing"}`,
+        `- People tracked: ${i.tracked}`,
+        `- Warnings due and not sent: ${i.warningsPending}, of which overdue: ${i.warningsOverdue}`,
+        `- Warned since their last activity: ${i.warningsSent}`,
+        `- Erasure scheduled: ${i.erasureScheduled}`,
+      ].join("\n"),
     );
   }
 

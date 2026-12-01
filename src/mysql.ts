@@ -505,11 +505,12 @@ export function mysqlStore(db: MysqlDatabase): DpdpStore & AccessLogStore & Brea
       );
     },
     async listInactive(filter) {
+      const after = filter.after ? ` AND (last_active_at > $3 OR (last_active_at = $3 AND subject_id > $4))` : "";
       return (
         await rows(
-          `SELECT ${select(SUBJECT_COLUMNS)} FROM dpdp_subjects WHERE last_active_at < $1 AND (CASE WHEN ${WARNED_SQL} THEN 1 ELSE 0 END) = $2
+          `SELECT ${select(SUBJECT_COLUMNS)} FROM dpdp_subjects WHERE last_active_at < $1 AND (CASE WHEN ${WARNED_SQL} THEN 1 ELSE 0 END) = $2${after}
            ORDER BY last_active_at ASC, subject_id ASC LIMIT ${Math.max(0, Math.floor(filter.limit))}`,
-          [dt(filter.before), filter.warned ? 1 : 0],
+          [dt(filter.before), filter.warned ? 1 : 0, ...(filter.after ? [dt(filter.after.lastActiveAt), filter.after.subjectId] : [])],
         )
       ).map(subjectFromRow);
     },

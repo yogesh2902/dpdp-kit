@@ -231,6 +231,37 @@ export interface FiduciaryDef {
   dpo?: string;
 }
 
+/**
+ * The classes of Data Fiduciary in the Third Schedule of the DPDP Rules, counted by registered users
+ * in India. Whether you fall in one is your own declaration; dpdp-kit can't check it.
+ * - `"e-commerce"`: an e-commerce entity with at least two crore registered users.
+ * - `"online-gaming"`: an online gaming intermediary with at least fifty lakh registered users.
+ * - `"social-media"`: a social media intermediary with at least two crore registered users.
+ */
+export type InactivityClass = "e-commerce" | "online-gaming" | "social-media";
+
+/**
+ * Erasure after a period of inactivity (Rule 8(1)–(2) and the Third Schedule, in force from
+ * 13 May 2027). See `dpdp.activity` and `dpdp.inactivity`.
+ */
+export interface InactivityConfig<P extends string = string> {
+  /** Which class of the Third Schedule you belong to. Your own declaration. */
+  class: InactivityClass;
+  /**
+   * How long after the person last approached you, or the Rules commenced, their data is erased.
+   * Default and maximum `"3y"`, counted in calendar years.
+   */
+  after?: Duration;
+  /** How long before that you warn them (Rule 8(2)). Default `"7d"`; at least `"48h"`. */
+  warnBefore?: Duration;
+  /**
+   * Purposes whose data is kept. The Third Schedule keeps data needed for the person to access
+   * their account, and for any virtual token you issued that they can use for money, goods or
+   * services (a wallet balance, a gift card). List the purposes that hold that data.
+   */
+  keep: readonly P[];
+}
+
 export interface DpdpConfig<P extends string = string> {
   fiduciary: FiduciaryDef;
   purposes: { readonly [K in P]: PurposeDef };
@@ -259,6 +290,11 @@ export interface DpdpConfig<P extends string = string> {
    * records the version of the notice the person saw, and saves the notice as proof.
    */
   notice?: NoticeConfig<NoInfer<P>>;
+  /**
+   * Erase the data of people inactive for three years, with a warning first (Rule 8(1)–(2)). Only
+   * for the Third Schedule classes. Needs a store with the `dpdp_subjects` table.
+   */
+  inactivity?: InactivityConfig<NoInfer<P>>;
 }
 
 /** Purpose names of a config, e.g. `"account" | "marketing_sms"`. */

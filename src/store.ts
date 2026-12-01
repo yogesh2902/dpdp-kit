@@ -117,6 +117,7 @@ export function memoryStore(): DpdpStore &
     async listInactive(filter) {
       return [...subjects.values()]
         .filter((s) => s.lastActiveAt !== undefined && Date.parse(s.lastActiveAt) < Date.parse(filter.before) && warnedSinceActive(s) === filter.warned)
+        .filter((s) => !filter.after || byActivity(s, { ...s, ...filter.after }) > 0)
         .sort(byActivity)
         .slice(0, filter.limit)
         .map((s) => structuredClone(s));

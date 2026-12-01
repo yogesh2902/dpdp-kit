@@ -263,6 +263,15 @@ function contract(make: () => Promise<FullStore>) {
     expect(await ids(false)).toEqual(["a", "c"]);
     expect(await ids(true)).toEqual(["b"]);
     expect(await ids(false, 1)).toEqual(["a"]);
+    // Paging: after the last row of a page, ties on the time broken by id.
+    await store.touchSubject("a2", T(0));
+    await store.touchSubject("a3", T(0));
+    const page = async (after: { lastActiveAt: string; subjectId: string }) =>
+      (await store.listInactive({ before: T(50), warned: false, limit: 2, after })).map((s) => s.subjectId);
+    expect(await ids(false, 2)).toEqual(["a", "a2"]);
+    expect(await page({ lastActiveAt: T(0), subjectId: "a2" })).toEqual(["a3", "c"]);
+    expect(await page({ lastActiveAt: T(0), subjectId: "a3" })).toEqual(["c"]);
+    expect(await page({ lastActiveAt: T(20), subjectId: "c" })).toEqual([]);
     expect((await store.listInactive({ before: T(50), warned: true, limit: 10 }))[0]).toEqual({
       subjectId: "b",
       lastActiveAt: T(10),
@@ -279,7 +288,7 @@ function contract(make: () => Promise<FullStore>) {
     expect((await store.listWards("g1")).map((s) => [s.subjectId, s.ageStatus])).toEqual([["k1", "guarded-adult"], ["k2", "child"]]);
     expect(await store.listWards("g2")).toEqual([]);
 
-    expect(await store.countSubjects()).toEqual({ total: 7, adult: 1, child: 1, guardedAdult: 1, unknown: 4, warned: 1 });
+    expect(await store.countSubjects()).toEqual({ total: 9, adult: 1, child: 1, guardedAdult: 1, unknown: 6, warned: 1 });
   });
 
   it("consent counts: the same as counting in memory", async () => {

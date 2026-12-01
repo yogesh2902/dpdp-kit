@@ -1,0 +1,121 @@
+---
+title: Inactivity erasure
+description: Erase the data of people who haven't come back in three years, after warning them, as Rule 8(1)–(2) requires of large platforms.
+---
+
+Rule 8(1) of the DPDP Rules and the Third Schedule make large platforms erase the data of people who stop using them. It applies from **13 May 2027**, to three classes, counted by registered users in India:
+
+| `class` | Who |
+|---|---|
+| `"e-commerce"` | An e-commerce entity with at least two crore registered users |
+| `"online-gaming"` | An online gaming intermediary with at least fifty lakh registered users |
+| `"social-media"` | A social media intermediary with at least two crore registered users |
+
+The period is **three years** from when the person last approached you for the purpose or exercised their rights, or from 13 May 2027, whichever is later. So the first erasures fall due on 13 May 2030. You may keep what the person needs to access their account, and any virtual token you issued that they can use for money, goods or services (a wallet balance, a gift card). Data another law makes you keep stays too.
+
+Rule 8(2) adds a warning: at least **48 hours** before the period ends, tell the person their data will be erased unless they log in, get in touch or exercise their rights.
+
+> dpdp-kit keeps the clock and drafts the warning. You send it, then record that you did. Whether you fall in a class is your own declaration: dpdp-kit can't count your users.
+
+## Set it up
+
+```ts
+export default defineConfig({
+  // …
+  inactivity: {
+    class: "e-commerce",
+    keep: ["account", "wallet"], // purposes whose data stays: account access and virtual tokens
+    // after: "3y",              // default and maximum
+    // warnBefore: "7d",         // default; at least "48h"
+  },
+});
+```
+
+The audit fails when `after` is longer than three years, `warnBefore` is shorter than 48 hours, or `keep` names a purpose you haven't declared. It warns when `keep` is empty, because then a person who comes back can't sign in.
+
+People's activity is kept in the `dpdp_subjects` table. `DPDP_DDL` creates it; on tables from 0.6, run `MIGRATE_0_6_DDL` once (see [Storage](../storage/)). With `inactivity` set, `createDpdp` throws `store-unsupported` if the store doesn't have it. Without `inactivity`, dpdp-kit never reads or writes the table.
+
+## Record activity
+
+Call `touch()` wherever the person approaches you: signing in, opening the app, placing an order.
+
+```ts
+app.use(async (req, res, next) => {
+  if (req.user) await dpdp.activity.touch(req.user.id);
+  next();
+});
+```
+
+It writes at most once an hour per person from each process, so it's cheap to call on every request. Pass a time to record an earlier visit: `touch(id, "2027-06-01T10:00:00Z")`. Activity never moves back.
+
+dpdp-kit also records activity for you, but only for actions the person starts:
+
+- granting or withdrawing consent, objecting, or lifting an objection
+- opening a rights request
+- any signed-in route of the [HTTP API](../http/)
+
+Guards, the access log and staff routes never count: your support team reading an account isn't the person coming back.
+
+To start from your own records, import a last-login column once:
+
+```ts
+const rows = await db.select({ subjectId: users.id, lastActiveAt: users.lastLoginAt }).from(users);
+await dpdp.activity.import(rows);
+```
+
+Anyone dpdp-kit has no activity for isn't tracked, so import before 13 May 2030.
+
+## Send the warnings
+
+```ts
+let after;
+for (;;) {
+  const batch = await dpdp.inactivity.pending(500, after);
+  if (batch.length === 0) break;
+  const sentIds = await sendWarnings(batch); // your own sender: email, SMS or push
+  await dpdp.inactivity.markWarned(sentIds, { channel: "email" });
+  after = batch.at(-1);
+}
+```
+
+Each item has the person, their last activity, the date their data may be erased, and the drafted notice:
+
+```ts
+// { subjectId: "u1", lastActiveAt: "2026-12-01T00:00:00.000Z", eraseOn: "2030-05-12T18:30:00.000Z",
+//   notice: { text: "We haven't seen you at Acme since 1 December 2026. …", kept: [...], missing: [] } }
+```
+
+The notice comes in English: translate it into each person's language before sending. Set `fiduciary.dpo` so it says who to contact; `missing` lists `"contact"` until you do.
+
+`markWarned()` records only warnings that are due. One sent early, or for someone who has been back since, isn't recorded, and the person stays in `pending()`. A warning sent late moves erasure to 48 hours after it.
+
+## Erasure
+
+[`daily()`](../daily/) does the rest. Once a person's period has ended and 48 hours have passed since their warning, it schedules erasure:
+
+- the fields of every purpose except those in `keep`
+- fields only, never whole rows, so the account itself stays
+- legal holds and `minimumRetention` still apply, as for any erasure
+- processors are told to stop and erase, through their [hooks](../erasure/#processor-hooks)
+
+**Never without a recorded warning.** Someone whose period has ended but who was never warned stays in `pending()`, and the evidence report shows the warning as overdue.
+
+| | When |
+|---|---|
+| The period ends | `after` (three calendar years) from the last activity, or from 13 May 2027 if later |
+| The warning is due | `warnBefore` before the period ends |
+| Erasure is scheduled | When the period ends, or 48 hours after the warning if that's later |
+
+If the person comes back after the warning, the warning no longer counts and their clock starts again. If they come back after erasure was scheduled, the tasks that haven't run are cancelled and the `inactivity.cancelled` [event](../events/) fires. Data already erased stays erased.
+
+Check one person:
+
+```ts
+await dpdp.inactivity.status("u1");
+// { lastActiveAt, periodEnd, warnAt, warnedAt?, eraseOn?, scheduledAt?,
+//   state: "active" | "warning-due" | "warned" | "erasure-due" | "erasure-scheduled" }
+```
+
+## Reports
+
+`daily()` reports `inactivity: { warningsDue, scheduled }`, and fires `inactivity.scheduled` for each person whose erasure it schedules. The [evidence report](../evidence/) counts the people tracked, warnings pending, sent and overdue, and erasures scheduled. A warning that can no longer be given 48 hours before the period ends is listed under "What needs attention".

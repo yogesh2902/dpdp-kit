@@ -451,7 +451,13 @@ export function mongoStore(source: MongoDbSource): DpdpStore & AccessLogStore & 
     async listInactive(filter) {
       const docs = await (await col("subjects"))
         .find(
-          { lastActiveAt: { $lt: new Date(filter.before) }, $expr: filter.warned ? WARNED : { $not: [WARNED] } },
+          {
+            lastActiveAt: { $lt: new Date(filter.before) },
+            $expr: filter.warned ? WARNED : { $not: [WARNED] },
+            ...(filter.after
+              ? { $or: [{ lastActiveAt: { $gt: new Date(filter.after.lastActiveAt) } }, { lastActiveAt: new Date(filter.after.lastActiveAt), _id: { $gt: filter.after.subjectId } }] }
+              : {}),
+          },
           { sort: { lastActiveAt: 1, _id: 1 }, limit: filter.limit },
         )
         .toArray();

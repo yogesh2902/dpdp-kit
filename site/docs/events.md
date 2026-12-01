@@ -19,7 +19,7 @@ off(); // stop listening
 | `consent.withdrawn` | `consent.withdraw()` saved | `{ event, erasure, tasks }` |
 | `consent.objected` | `consent.object()` saved | `{ event, erasure, tasks }` |
 | `consent.objection-lifted` | `consent.liftObjection()` saved | `{ event, cancelled, tasks }` |
-| `erasure.scheduled` | erasure tasks were saved, from a withdrawal, an account deletion or an erasure request | `{ plan, tasks }` |
+| `erasure.scheduled` | erasure tasks were saved, from a withdrawal, an objection, an account deletion, an erasure request or inactivity | `{ plan, tasks }` |
 | `retention.ran` | `retention.run()` finished | `{ report }` |
 | `rights.opened` | `rights.open()` saved | `{ request }` |
 | `rights.closed` | a request was resolved or rejected | `{ request }` |
@@ -27,6 +27,8 @@ off(); // stop listening
 | `rights.corrected` | `rights.correct()` wrote the changes | `{ request, fields }` |
 | `rights.nominated` | `rights.nominate()` saved | `{ nominee }` |
 | `access.logged` | `access.log()` saved, including a refused out-of-purpose read | `{ entries }` |
+| `inactivity.scheduled` | `daily()` scheduled erasure for a person inactive for the period, after their warning | `{ subjectId, warnedAt, plan, tasks }` |
+| `inactivity.cancelled` | the person came back after that, so tasks that hadn't run were cancelled | `{ subjectId, cancelled }` |
 
 Listeners are typed: the payload matches the event name.
 

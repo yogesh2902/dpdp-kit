@@ -35,7 +35,8 @@ export type DpdpErrorCode =
   | "wrong-request-type"
   | "nominee-not-found"
   | "data-access-unsupported"
-  | "no-matching-rows";
+  | "no-matching-rows"
+  | "inactivity-not-configured";
 
 /** Thrown for mistakes in how the library is called. Messages are for developers, not end users. */
 export class DpdpError extends Error {

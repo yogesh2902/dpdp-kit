@@ -18,6 +18,11 @@ await import("dpdp-kit/hono");
   if (!md.startsWith("# DPDP Act evidence: Smoke")) fail("formatEvidence");
 }
 {
+  const { RULES_COMMENCE, warningNotice } = await import("dpdp-kit");
+  const notice = warningNotice(defineConfig({ fiduciary: { name: "S" }, purposes: { a: { basis: "legitimate-use", retain: "while-active" } }, data: {} }), { lastActiveAt: "2026-12-01T00:00:00Z", eraseOn: "2030-05-12T18:30:00Z" });
+  if (RULES_COMMENCE !== "2027-05-13" || !notice.text.includes("13 May 2030")) fail("inactivity warningNotice");
+}
+{
   const { createHandlers } = await import("dpdp-kit/next");
   const { GET } = createHandlers(createDpdp({ config: defineConfig({ fiduciary: { name: "S" }, purposes: { a: { basis: "legitimate-use", retain: "while-active" } }, data: {}, rights: { how: "email" } }), store: memoryStore() }), { base: "/p", subject: () => undefined });
   const res = await GET(new Request("http://x/p/rights"));

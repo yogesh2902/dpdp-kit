@@ -1,8 +1,12 @@
 import type { DpdpConfig, LegalHold } from "./config.js";
 import { type Duration, maxDuration } from "./duration.js";
 
-/** Why erasure is happening. An `"erasure-request"` (Section 12(3)) is handled like an account deletion, minus any purposes still needed. */
-export type ErasureReason = "withdrawal" | "objection" | "account-deletion" | "erasure-request";
+/**
+ * Why erasure is happening. An `"erasure-request"` (Section 12(3)) is handled like an account
+ * deletion, minus any purposes still needed. `"inactivity"` (Rule 8(1)) erases fields, never rows,
+ * and keeps the purposes in `inactivity.keep`.
+ */
+export type ErasureReason = "withdrawal" | "objection" | "account-deletion" | "erasure-request" | "inactivity";
 
 export interface FieldPlan {
   field: string;
@@ -73,6 +77,8 @@ export interface PlanInput {
   remaining: readonly string[];
 }
 
+const FIELDS_ONLY = new Set<ErasureReason>(["withdrawal", "objection", "inactivity"]);
+
 function erasureDelay(config: DpdpConfig<string>, ended: readonly string[]): Duration {
   let delay: Duration = "0d";
   for (const name of ended) {
@@ -102,7 +108,8 @@ export function planErasure(config: DpdpConfig<string>, input: PlanInput): Erasu
       } else if (table.legalHold) {
         fields.push({ field, action: "hold" });
       } else {
-        fields.push({ field, action: "erase", after: erasureDelay(config, endedHere) });
+        // Inactivity erasure is due once the period ends: no extra wait for withdrawn consent.
+        fields.push({ field, action: "erase", after: input.reason === "inactivity" ? "0d" : erasureDelay(config, endedHere) });
       }
     }
     if (fields.length === 0) continue;
@@ -111,8 +118,8 @@ export function planErasure(config: DpdpConfig<string>, input: PlanInput): Erasu
       fields.length === Object.keys(table.fields).length && fields.every((f) => f.action !== "keep");
     let action: TablePlan["action"];
     if (fields.some((f) => f.action === "hold")) action = "hold";
-    // A withdrawal or objection ends some purposes, not the relationship: erase fields, never whole rows.
-    else if (input.reason !== "withdrawal" && input.reason !== "objection" && allFieldsGo) action = "delete-rows";
+    // A withdrawal, objection or inactivity ends some purposes, not the relationship: erase fields, never whole rows.
+    else if (!FIELDS_ONLY.has(input.reason) && allFieldsGo) action = "delete-rows";
     else if (fields.some((f) => f.action === "erase")) action = "erase-fields";
     else action = "keep";
 

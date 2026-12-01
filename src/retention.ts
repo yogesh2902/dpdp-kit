@@ -10,7 +10,7 @@ export interface ProcessorHookInput {
   subjectId: string;
   /** Purposes that ended. */
   purposes: string[];
-  /** `"withdrawal"`, `"account-deletion"` or `"erasure-request"`. */
+  /** `"withdrawal"`, `"objection"`, `"account-deletion"`, `"erasure-request"` or `"inactivity"`. */
   reason: string;
 }
 

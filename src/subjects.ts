@@ -33,6 +33,12 @@ export interface Subject {
 /** What `putSubject` writes: every column except the ones the store keeps. */
 export type SubjectWrite = Omit<Subject, "lastActiveAt" | "version" | "updatedAt">;
 
+/** Where a page of `listInactive` ended: its last row's `lastActiveAt` and `subjectId`. */
+export interface InactiveCursor {
+  lastActiveAt: string;
+  subjectId: string;
+}
+
 export interface SubjectCounts {
   total: number;
   adult: number;
@@ -63,9 +69,10 @@ export interface SubjectStore {
   touchSubject(subjectId: string, at: string): Promise<void>;
   /**
    * People last active before `before`, least recently active first. `warned: true` lists only those
-   * warned since; `false` only those not.
+   * warned since; `false` only those not. `after`, the last row of the previous page, continues the
+   * list from just after it.
    */
-  listInactive(filter: { before: string; warned: boolean; limit: number }): Promise<Subject[]>;
+  listInactive(filter: { before: string; warned: boolean; limit: number; after?: InactiveCursor }): Promise<Subject[]>;
   /** The people this guardian consents for, by id. */
   listWards(guardianId: string): Promise<Subject[]>;
   countSubjects(): Promise<SubjectCounts>;

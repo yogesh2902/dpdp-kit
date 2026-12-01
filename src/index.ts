@@ -37,6 +37,8 @@ export {
   type LegalHold,
   LEGITIMATE_USES,
   type LegitimateUse,
+  type InactivityClass,
+  type InactivityConfig,
   type PersonalField,
   type ProcessorDef,
   type TransfersConfig,
@@ -113,6 +115,22 @@ export {
 } from "./dpdp.js";
 export { type Duration, durationMs, isDuration } from "./duration.js";
 export {
+  type ActivityRow,
+  addPeriod,
+  DEFAULT_INACTIVITY_PERIOD,
+  DEFAULT_WARN_BEFORE,
+  type InactivityEvidence,
+  type InactivityNotice,
+  type InactivityReport,
+  type InactivityStatus,
+  type InactivityWarning,
+  inactivityBounds,
+  inactivityStatus,
+  MIN_WARNING_HOURS,
+  RULES_COMMENCE,
+  warningNotice,
+} from "./inactivity.js";
+export {
   type ErasurePlan,
   type ErasureReason,
   type FieldPlan,
@@ -159,4 +177,4 @@ export {
 } from "./retention.js";
 export { type AccessSummary, type Acknowledgement, DEFAULT_RESPONSE_WITHIN, type RightsInfo } from "./rights.js";
 export { formatSafeguards, type Safeguard, type SafeguardStatus, safeguardsReport } from "./safeguards.js";
-export { type AgeStatus, isSubjectStore, type Subject, type SubjectCounts, type SubjectStore, type SubjectWrite } from "./subjects.js";
+export { type AgeStatus, type InactiveCursor, isSubjectStore, type Subject, type SubjectCounts, type SubjectStore, type SubjectWrite } from "./subjects.js";

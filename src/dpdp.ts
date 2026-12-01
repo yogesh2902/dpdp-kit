@@ -32,6 +32,15 @@ import type { DataAccess } from "./data-access.js";
 import { type Duration, durationMs } from "./duration.js";
 import { type ErasurePlan, planErasure } from "./erasure.js";
 import { type EvidenceReport, gapsOf, requestStats, staticEvidence } from "./evidence.js";
+import {
+  type ActivityRow,
+  checkInactivityStore,
+  type InactivityEvents,
+  type InactivityReport,
+  type InactivityStatus,
+  type InactivityWarning,
+  inactivityRuntime,
+} from "./inactivity.js";
 import { isStatsStore } from "./stats.js";
 import { DpdpError, SeqConflictError } from "./errors.js";
 import { canonicalJson, sha256 } from "./hash.js";
@@ -128,6 +137,10 @@ export interface DpdpEvents {
   "breach.opened": { breach: Breach };
   "breach.reported": { breach: Breach };
   "breach.closed": { breach: Breach };
+  /** Erasure scheduled for a person inactive for the period, after a warning (Rule 8(1)–(2)). */
+  "inactivity.scheduled": InactivityEvents["inactivity.scheduled"];
+  /** The person came back after erasure was scheduled: tasks that hadn't run are cancelled. */
+  "inactivity.cancelled": InactivityEvents["inactivity.cancelled"];
 }
 
 /** What `daily()` did. A part the store can't do (a custom store without the access log) is listed in `skipped`. */
@@ -144,9 +157,11 @@ export interface DailyReport {
   overdueRequests?: RightsRequest[];
   /** Open breaches with their Rule 7 deadlines and what's left to do. */
   breaches?: BreachStatus[];
-  skipped: Array<"retention" | "access" | "rights" | "breaches">;
+  /** With `config.inactivity`: warnings due, and people whose erasure was scheduled (Rule 8(1)–(2)). */
+  inactivity?: InactivityReport;
+  skipped: Array<"retention" | "access" | "rights" | "breaches" | "inactivity">;
   /** Steps that failed. The other steps still ran. */
-  errors: Array<{ step: "retention" | "rights" | "access-prune" | "access-review" | "breaches"; message: string; error: unknown }>;
+  errors: Array<{ step: "retention" | "rights" | "access-prune" | "access-review" | "breaches" | "inactivity"; message: string; error: unknown }>;
 }
 
 export type DpdpEventName = keyof DpdpEvents;
@@ -371,6 +386,38 @@ export interface Dpdp<P extends string> {
     extend(id: string, input: { until: string; reference: string }): Promise<Breach>;
     close(id: string, note?: string): Promise<Breach>;
   };
+  /**
+   * When each person last approached you (Rule 8(1)), for inactivity erasure. Does nothing unless
+   * the config sets `inactivity`. Consent changes, rights requests and the HTTP API's person routes
+   * record activity for you; call `touch()` where people sign in or use your app.
+   */
+  readonly activity: {
+    /**
+     * Record that the person approached you, now or at `at`. Without `at`, writes at most once an
+     * hour per person from each process. Cancels erasure scheduled for inactivity that hasn't run.
+     */
+    touch(subjectId: string, at?: string | Date): Promise<void>;
+    /** Backfill from your own records, e.g. a last-login column. Never moves activity back. Returns the rows read. */
+    import(rows: Iterable<ActivityRow> | AsyncIterable<ActivityRow>): Promise<number>;
+  };
+
+  /**
+   * Erasure after inactivity (Rule 8(1)–(2)): dpdp-kit drafts the warnings, you send them, and
+   * `daily()` schedules erasure once the period ends and 48 hours have passed since the warning.
+   * Needs `config.inactivity`.
+   */
+  readonly inactivity: {
+    /**
+     * People whose warning is due and not yet recorded, least recently active first, with the notice
+     * to send. Default 100. Pass the last one of a batch as `after` to get the next batch.
+     */
+    pending(limit?: number, after?: { lastActiveAt: string; subjectId: string }): Promise<InactivityWarning[]>;
+    /** Record that these people were warned. Only warnings that are due count. Returns how many were recorded. */
+    markWarned(subjectIds: readonly string[], input?: { channel?: string; at?: string }): Promise<number>;
+    /** Where a person stands: last activity, when the warning is due, when erasure may happen. */
+    status(subjectId: string): Promise<InactivityStatus | undefined>;
+  };
+
   readonly rights: {
     /** Record a request (Sections 11–14). It's due after `config.rights.responseWithin` (default 90 days). */
     open(subjectId: string, type: RequestType, details?: Record<string, unknown>): Promise<RightsRequest>;
@@ -466,6 +513,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
     const lines = issues.filter((i) => i.level === "error").map((i) => `  ${i.path}: ${i.message}`);
     throw new DpdpError("invalid-config", `dpdp-kit config has errors:\n${lines.join("\n")}`, issues);
   }
+  checkInactivityStore(config, store);
 
   const purposes = config.purposes as Record<string, DpdpConfig["purposes"][string]>;
   const legitimate = Object.keys(purposes).filter((p) => purposes[p]?.basis === "legitimate-use");
@@ -587,6 +635,11 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
     }
     return tasks;
   }
+
+  // Inactivity erasure (Rule 8(1)–(2)). The subject table is touched only when config.inactivity is set.
+  const inactive = inactivityRuntime({ config, store, now, maxRetries, schedule, emit: (event, payload) => emit(event, payload as DpdpEvents[typeof event]) });
+  /** Activity the person started themselves: consent changes and rights requests. */
+  const touch = (subjectId: string) => inactive.activity.touch(subjectId);
 
   const listeners = new Map<DpdpEventName, Set<DpdpListener<any>>>();
   const onListenerError = options.onListenerError ?? ((err: unknown, event: DpdpEventName) => console.error(`dpdp-kit: a "${event}" listener failed`, err));
@@ -783,6 +836,13 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
       } else {
         report.skipped.push("retention", "rights");
       }
+      if (config.inactivity) {
+        if (isDpdpStore(store)) {
+          await step("inactivity", async () => {
+            report.inactivity = await inactive.daily();
+          });
+        } else report.skipped.push("inactivity");
+      }
       if (isBreachStore(store)) {
         await step("breaches", async () => {
           const open = await breachStore().listBreaches({ status: "open" });
@@ -817,6 +877,8 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
 
     consent: {
       async grant(subjectId, list, meta) {
+        checkSubject(subjectId);
+        await touch(subjectId);
         let withNotice = meta;
         if (config.notice && meta?.noticeVersion === undefined) {
           // Record which notice the person saw, and keep it as proof (Section 6(10)).
@@ -832,6 +894,8 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
       },
 
       async withdraw(subjectId, list, meta) {
+        checkSubject(subjectId);
+        await touch(subjectId);
         const event = await append(subjectId, "withdraw", list, meta);
         const erasure = planErasure(config, {
           subjectId,
@@ -846,6 +910,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
 
       async object(subjectId, list, meta) {
         checkSubject(subjectId);
+        await touch(subjectId);
         const before = objectedPurposes(await store.events(subjectId));
         const event = await append(subjectId, "object", list, meta);
         // Erasure only for purposes newly objected to: repeating an objection schedules nothing twice.
@@ -862,6 +927,8 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
       },
 
       async liftObjection(subjectId, list, meta) {
+        checkSubject(subjectId);
+        await touch(subjectId);
         const event = await append(subjectId, "lift-objection", list, meta);
         const lifted = new Set(event.purposes);
         const cancelled: ErasureTask[] = [];
@@ -1097,9 +1164,14 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
         report.breaches = await Promise.all(relevant.map((b) => api.breach.status(b.id)));
       } else report.breaches = without("breaches");
 
+      if (config.inactivity) report.inactivity = await inactive.evidence();
+
       report.gaps = gapsOf(report);
       return report;
     },
+
+    activity: inactive.activity,
+    inactivity: inactive.inactivity,
 
     notice: {
       build(options = {}) {
@@ -1263,6 +1335,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
         if (!REQUEST_TYPES.includes(type)) {
           throw new DpdpError("invalid-request-type", `Unknown request type ${JSON.stringify(type)}`);
         }
+        await touch(subjectId);
         const openedAt = nowIso();
         const request: RightsRequest = {
           id: randomUUID(),

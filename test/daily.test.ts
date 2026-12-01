@@ -39,6 +39,43 @@ describe("dpdp.daily()", () => {
   });
 });
 
+describe("dpdp.daily(): inactivity", () => {
+  const withInactivity = { ...config, inactivity: { class: "social-media" as const, keep: ["account" as const] } };
+
+  it("reports warnings due and erasure scheduled, from 13 May 2027 plus the period", async () => {
+    let t = Date.parse("2027-05-13T00:00:00.000Z");
+    const dpdp = createDpdp({ config: withInactivity, store: memoryStore(), now: () => new Date(t) });
+    await dpdp.activity.touch("u1");
+    expect((await dpdp.daily()).inactivity).toEqual({ warningsDue: 0, scheduled: 0 });
+    t = Date.parse("2030-05-10T00:00:00.000Z");
+    expect((await dpdp.daily()).inactivity).toEqual({ warningsDue: 1, scheduled: 0 });
+    await dpdp.inactivity.markWarned(["u1"], { channel: "push" });
+    t = Date.parse("2030-05-14T00:00:00.000Z");
+    const report = await dpdp.daily();
+    expect(report.inactivity).toEqual({ warningsDue: 0, scheduled: 1 });
+    expect(report.errors).toEqual([]);
+  });
+
+  it("lists a failing inactivity step in errors and runs the rest", async () => {
+    const store = memoryStore();
+    store.listInactive = async () => {
+      throw new Error("dpdp_subjects is missing: run MIGRATE_0_6_DDL");
+    };
+    const dpdp = createDpdp({ config: withInactivity, store, now: () => new Date("2031-01-01T00:00:00.000Z") });
+    const report = await dpdp.daily();
+    expect(report.errors.map((e) => [e.step, e.message])).toEqual([["inactivity", "dpdp_subjects is missing: run MIGRATE_0_6_DDL"]]);
+    expect(report.retention).toBeDefined();
+    expect(report.review).toBeDefined();
+  });
+
+  it("skips inactivity on a store that keeps people but not erasure tasks", async () => {
+    const { lastEvent, insert, events, getSubject, putSubject, touchSubject, listInactive, listWards, countSubjects } = memoryStore();
+    const store = { lastEvent, insert, events, getSubject, putSubject, touchSubject, listInactive, listWards, countSubjects };
+    const report = await createDpdp({ config: withInactivity, store }).daily();
+    expect(report.skipped).toEqual(["retention", "rights", "inactivity", "breaches", "access"]);
+  });
+});
+
 describe("startDaily", () => {
   afterEach(() => {
     vi.useRealTimers();

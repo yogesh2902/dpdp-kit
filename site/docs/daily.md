@@ -12,13 +12,16 @@ const report = await dpdp.daily();
 //   accessPruned: 1240,                     // access log entries past a year (Rule 6(1)(e))
 //   review: { findings: [...] },            // yesterday's access, reviewed (Rule 6(1)(c))
 //   overdueRequests: [...],                 // rights requests past their due date (Rule 14)
+//   inactivity: { warningsDue, scheduled }, // with config.inactivity (Rule 8(1)–(2))
 //   skipped: [],
 // }
 ```
 
 Each step runs even if another fails: failures are listed in `report.errors` (with the step and message), so a missing table or a timeout in one part never stops erasure.
 
-It's safe to run from several servers at once: erasure tasks are claimed atomically, and pruning is idempotent. A part your store can't do (a custom store without the access log, say) is listed in `skipped`. It also fires the `daily.ran` [event](../events/).
+With [`inactivity`](../inactivity/) in the config, it also counts the warnings due and schedules erasure for people whose period has ended and who were warned at least 48 hours ago.
+
+It's safe to run from several servers at once: erasure tasks are claimed atomically, inactivity erasure is scheduled once per person, and pruning is idempotent. A part your store can't do (a custom store without the access log, say) is listed in `skipped`. It also fires the `daily.ran` [event](../events/).
 
 Pass review options through:
 

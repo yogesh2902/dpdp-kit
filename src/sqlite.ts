@@ -365,10 +365,11 @@ export function sqliteStore(db: SqliteDatabase): DpdpStore & AccessLogStore & Br
       );
     },
     async listInactive(filter) {
+      const after = filter.after ? ` AND (last_active_at > $4 OR (last_active_at = $4 AND subject_id > $5))` : "";
       const rows = await query(
-        `SELECT ${select(SUBJECT_COLUMNS)} FROM dpdp_subjects WHERE last_active_at < $1 AND (CASE WHEN ${WARNED_SQL} THEN 1 ELSE 0 END) = $2
+        `SELECT ${select(SUBJECT_COLUMNS)} FROM dpdp_subjects WHERE last_active_at < $1 AND (CASE WHEN ${WARNED_SQL} THEN 1 ELSE 0 END) = $2${after}
          ORDER BY last_active_at ASC, subject_id ASC LIMIT $3`,
-        [ts(filter.before), filter.warned ? 1 : 0, filter.limit],
+        [ts(filter.before), filter.warned ? 1 : 0, filter.limit, ...(filter.after ? [ts(filter.after.lastActiveAt), filter.after.subjectId] : [])],
       );
       return rows.map(subjectFromRow);
     },
