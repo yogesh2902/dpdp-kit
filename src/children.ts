@@ -140,8 +140,12 @@ export type ConsentCheck = { allowed: true } | { allowed: false; reason: Consent
  * - `normal`: as for anyone else. Fourth Schedule exemptions, and legitimate uses.
  * - `barred`: refused (Section 9(3)).
  * - `guardian`: only a verified guardian's consent counts (Section 9(1)).
+ *
+ * Section 9(3) and the Fourth Schedule (Rule 12) are about children. For a person with disability
+ * who has a lawful guardian, only 9(1) applies: their guardian consents to every consent purpose.
  */
-export function childRule(def: Pick<PurposeDef, "basis" | "tracking" | "childExempt">): "normal" | "barred" | "guardian" {
+export function childRule(def: Pick<PurposeDef, "basis" | "tracking" | "childExempt">, ageStatus?: AgeStatus): "normal" | "barred" | "guardian" {
+  if (ageStatus === "guarded-adult") return def.basis === "consent" ? "guardian" : "normal";
   if (def.childExempt) return "normal";
   if (def.tracking) return "barred";
   return def.basis === "consent" ? "guardian" : "normal";
@@ -156,11 +160,14 @@ export function needsGuardian(subject: Pick<Subject, "ageStatus" | "adultOn"> | 
   return subject?.ageStatus === "child" && (subject.adultOn === undefined || today < subject.adultOn);
 }
 
-/** Consent purposes granted by a guardian: a ward's own grants don't count, but anyone's withdrawal does. */
-export function guardianGranted(events: readonly ConsentEvent[]): Set<string> {
+/**
+ * Consent purposes granted by the guardian who is linked and verified now (`currentGuardian`): a
+ * ward's own grants don't count, nor do a replaced guardian's, but anyone's withdrawal does.
+ */
+export function guardianGranted(events: readonly ConsentEvent[], guardianId: string | undefined): Set<string> {
   const granted = new Set<string>();
   for (const e of events) {
-    if (e.action === "grant" && guardianOf(e)) for (const p of e.purposes) granted.add(p);
+    if (e.action === "grant" && guardianId !== undefined && guardianOf(e)?.guardianId === guardianId) for (const p of e.purposes) granted.add(p);
     else if (e.action === "withdraw") for (const p of e.purposes) granted.delete(p);
   }
   return granted;
@@ -177,6 +184,12 @@ interface ChildData {
   history?: ChildHistoryEntry[];
 }
 const dataOf = (s: Subject | undefined): ChildData & Record<string, unknown> => (s?.data ?? {}) as ChildData & Record<string, unknown>;
+
+/** The guardian linked to this person now and verified, whose consents count for them. */
+export function currentGuardian(subject: Subject | undefined): string | undefined {
+  const link = dataOf(subject).guardian;
+  return subject?.guardianId !== undefined && link?.id === subject.guardianId && link.verified ? link.id : undefined;
+}
 
 export function statusOf(subjectId: string, subject: Subject | undefined, today: string): SubjectStatus {
   const data = dataOf(subject);
@@ -294,17 +307,24 @@ export function createGuardians(ctx: GuardiansContext) {
         const next: SubjectWrite = { ...writable(subjectId, current), ageStatus: input.status };
         if (input.adultOn !== undefined) next.adultOn = input.adultOn;
         else delete next.adultOn;
-        if (needsGuardian(current, today()) && !needsGuardian(next, today()) && input.override === undefined) {
+        // Anything that lets them consent for themselves sooner: adult now, an earlier adultOn, or
+        // a guarded adult (who never comes of age) recorded as a child.
+        const end = (s: Pick<Subject, "ageStatus" | "adultOn">) => (s.ageStatus === "guarded-adult" ? "∞" : (s.adultOn ?? "∞"));
+        const sooner = needsGuardian(current, today()) && (!needsGuardian(next, today()) || end(next) < end(current!));
+        if (sooner && input.override === undefined) {
           throw new DpdpError(
             "age-status-locked",
             `${subjectId} is recorded as ${current!.ageStatus === "child" ? `a child until ${current!.adultOn ?? "you record otherwise"}` : "a person with a lawful guardian"}: pass override with the reason to change that`,
           );
         }
-        // A guardian consents only for someone who needs one.
-        if (!needsGuardian(next, today())) delete next.guardianId;
+        // A guardian consents only for someone who needs one, and a change between child and guarded
+        // adult needs the right kind of guardian (Rule 10 or 11), linked and checked again.
+        const { guardian: link, ...rest } = dataOf(current);
+        const keepLink = needsGuardian(next, today()) && (current?.ageStatus === undefined || current.ageStatus === next.ageStatus);
+        if (!keepLink) delete next.guardianId;
         const age = { basis: input.basis, setAt: ctx.now(), ...(input.override !== undefined ? { override: input.override } : {}) };
         next.data = withHistory(
-          { ...dataOf(current), age },
+          { ...rest, ...(keepLink && link ? { guardian: link } : {}), age },
           {
             at: ctx.now(),
             event: "age-set",
@@ -388,6 +408,9 @@ export function createGuardians(ctx: GuardiansContext) {
             : `The guardian of ${wardId} couldn't be verified${reason ? `: ${reason}` : ""}`,
         );
       }
+      if (currentGuardian(saved) !== link.id) {
+        throw new DpdpError("write-conflict", `The guardian of ${wardId} changed while they were being checked: verify again`);
+      }
       const status = statusOf(wardId, saved, today());
       ctx.emit("guardian.verified", { ward: status });
       return status;
@@ -426,6 +449,9 @@ export function createGuardians(ctx: GuardiansContext) {
       checkId(guardianId, "guardian");
       const { link } = await wardLink(wardId, guardianId);
       if (!link.verified) throw new DpdpError("guardian-not-verified", `Verify ${guardianId} with guardians.verify() before they consent for ${wardId}`);
+      if (needsGuardian(await subjects().getSubject(guardianId), today())) {
+        throw new DpdpError("guardian-not-verified", `${guardianId} is now recorded as needing a guardian themselves, so can't consent for ${wardId}`);
+      }
       return {
         [GUARDIAN_EVIDENCE.guardian]: guardianId,
         [GUARDIAN_EVIDENCE.kind]: link.kind,

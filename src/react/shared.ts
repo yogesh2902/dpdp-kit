@@ -70,5 +70,13 @@ export function adultOnFrom(birthDate: string): string | undefined {
   return Number.isNaN(d.getTime()) ? undefined : d.toISOString().slice(0, 10);
 }
 
+/** Whether `birthDate` is a real date (`YYYY-MM-DD`, not 30 February) no later than today in India. */
+export function birthOk(birthDate: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birthDate);
+  if (!m) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === birthDate && birthDate <= todayInIndia();
+}
+
 /** Today in India (`YYYY-MM-DD`), for date inputs. */
 export const todayInIndia = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());

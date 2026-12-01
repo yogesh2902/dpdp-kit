@@ -30,6 +30,7 @@ import {
 import {
   type ConsentCheck,
   childRule,
+  currentGuardian,
   createGuardians,
   dayOf,
   type Guardians,
@@ -672,17 +673,21 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
     checkSubject(subjectId);
     const events = await store.events(subjectId);
     const granted = [...grantedPurposes(events)];
-    if (!config.children || !(await isWard(subjectId))) return granted as P[];
-    // Section 9: only a verified guardian's grants count, and tracking purposes never do.
-    const byGuardian = guardianGranted(events);
+    const ward = config.children ? await wardOf(subjectId) : undefined;
+    if (!ward) return granted as P[];
+    // Section 9: only the current verified guardian's grants count, and tracking purposes never do for a child.
+    const byGuardian = guardianGranted(events, currentGuardian(ward));
     return granted.filter((p) => {
-      const rule = childRule(purposes[p] ?? { basis: "consent" });
+      const rule = childRule(purposes[p] ?? { basis: "consent" }, ward.ageStatus);
       return rule === "normal" || (rule === "guardian" && byGuardian.has(p));
     }) as P[];
   }
 
   /** Whether only a guardian consents for this person now. Reads `dpdp_subjects`: call it only with `config.children`. */
-  const isWard = async (subjectId: string) => needsGuardian(await subjectStore().getSubject(subjectId), dayOf(nowIso()));
+  const wardOf = async (subjectId: string) => {
+    const subject = await subjectStore().getSubject(subjectId);
+    return needsGuardian(subject, dayOf(nowIso())) ? subject : undefined;
+  };
 
   /** Purposes that still apply to the person: consent still granted, and legitimate uses not objected to. */
   function remainingFrom(events: readonly ConsentEvent[]): string[] {
@@ -1037,6 +1042,9 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
 
       async liftObjection(subjectId, list, meta) {
         checkSubject(subjectId);
+        if (config.children && meta?.guardian === undefined && (await wardOf(subjectId))) {
+          throw new DpdpError("guardian-required", `${subjectId} needs a guardian: their verified guardian lifts objections for them`);
+        }
         await touch(subjectId, meta?.guardian);
         const event = await append(subjectId, "lift-objection", list, meta);
         const lifted = new Set(event.purposes);
@@ -1074,10 +1082,12 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
         const def = purposes[purpose];
         if (!def) throw new DpdpError("unknown-purpose", `Unknown purpose ${JSON.stringify(purpose)}`);
         // Section 9: read the person's age status only when a purpose is treated differently for children.
-        const rule = config.children ? childRule(def) : "normal";
-        if (rule !== "normal" && (await isWard(subjectId))) {
+        // A purpose that is normal for children and for guarded adults alike skips the read.
+        const ward = config.children && (childRule(def, "child") !== "normal" || childRule(def, "guarded-adult") !== "normal") ? await wardOf(subjectId) : undefined;
+        const rule = ward ? childRule(def, ward.ageStatus) : "normal";
+        if (ward && rule !== "normal") {
           if (rule === "barred") return { allowed: false, reason: "child-barred" };
-          return guardianGranted(await store.events(subjectId)).has(purpose) ? { allowed: true } : { allowed: false, reason: "guardian-required" };
+          return guardianGranted(await store.events(subjectId), currentGuardian(ward)).has(purpose) ? { allowed: true } : { allowed: false, reason: "guardian-required" };
         }
         if (def.basis === "legitimate-use") {
           // Only Section 7(a) uses can be objected to, so only they need the person's history.

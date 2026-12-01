@@ -204,6 +204,101 @@ describe.each(stores)("children's data on %s", (_name, make) => {
     expect(await dpdp.guardians.wards("mum")).toEqual([]);
   });
 
+  it("needs override for anything that lets a ward consent for themselves sooner", async () => {
+    const { dpdp } = setup(make);
+    await dpdp.guardians.setAge("kid", { status: "child", adultOn: "2031-04-05", basis: "document" });
+    // An earlier adultOn, or no adultOn becoming one, is an early release.
+    await expect(dpdp.guardians.setAge("kid", { status: "child", adultOn: "2027-06-02", basis: "self-declared" })).rejects.toMatchObject({ code: "age-status-locked" });
+    await dpdp.guardians.setAge("kid", { status: "child", adultOn: "2031-05-01", basis: "document" }); // later is fine
+    await dpdp.guardians.setAge("ravi", { status: "guarded-adult", basis: "court-order" });
+    await expect(dpdp.guardians.setAge("ravi", { status: "child", adultOn: "2027-06-02", basis: "self-declared" })).rejects.toMatchObject({ code: "age-status-locked" });
+    await dpdp.guardians.setAge("ravi", { status: "child", adultOn: "2027-06-02", basis: "document", override: "Recorded wrongly at sign-up" });
+    expect((await dpdp.guardians.status("ravi")).ageStatus).toBe("child");
+  });
+
+  it("counts only the current verified guardian's grants, and a new guardian starts again", async () => {
+    const { dpdp } = setup(make);
+    await dpdp.guardians.setAge("kid", { status: "child", adultOn: "2031-04-05", basis: "document" });
+    await dpdp.guardians.link("kid", "mum", { kind: "parent" });
+    await dpdp.guardians.verify("kid", { token: "ok" });
+    await dpdp.consent.grant("kid", ["marketing_sms"], { guardian: "mum" });
+    expect(await dpdp.consent.check("kid", "marketing_sms")).toEqual({ allowed: true });
+
+    await dpdp.guardians.link("kid", "dad", { kind: "parent" });
+    expect(await dpdp.consent.check("kid", "marketing_sms")).toEqual({ allowed: false, reason: "guardian-required" });
+    expect(await dpdp.consent.active("kid")).toEqual([]);
+    await dpdp.guardians.verify("kid", { token: "ok" });
+    expect(await dpdp.consent.check("kid", "marketing_sms")).toEqual({ allowed: false, reason: "guardian-required" });
+    await dpdp.consent.grant("kid", ["marketing_sms"], { guardian: "dad" });
+    expect(await dpdp.consent.check("kid", "marketing_sms")).toEqual({ allowed: true });
+  });
+
+  it("drops a guardian link when a child is recorded as a guarded adult, or the other way", async () => {
+    const { dpdp, hook } = setup(make);
+    await dpdp.guardians.setAge("kid", { status: "child", adultOn: "2031-04-05", basis: "document" });
+    await dpdp.guardians.link("kid", "mum", { kind: "parent" });
+    await dpdp.guardians.verify("kid", { token: "ok" });
+    await dpdp.guardians.setAge("kid", { status: "guarded-adult", basis: "court-order" });
+    expect((await dpdp.guardians.status("kid")).guardian).toBeUndefined();
+    await expect(dpdp.consent.grant("kid", ["order_updates"], { guardian: "mum" })).rejects.toMatchObject({ code: "not-a-ward" });
+    await dpdp.guardians.link("kid", "mum", { kind: "lawful-guardian" });
+    hook.mockImplementationOnce(() => ({ ok: true, method: "court-order", ref: "GO/1" }));
+    await dpdp.guardians.verify("kid", {});
+    await dpdp.consent.grant("kid", ["order_updates"], { guardian: "mum" });
+    expect(await dpdp.consent.check("kid", "order_updates")).toEqual({ allowed: true });
+  });
+
+  it("applies Section 9(3) and the Fourth Schedule to children, not to guarded adults", async () => {
+    const { dpdp, hook } = setup(make);
+    await dpdp.guardians.setAge("ravi", { status: "guarded-adult", basis: "court-order" });
+    // Exempt for a child (B4), but a guarded adult's own consent still doesn't count (Section 9(1)).
+    await dpdp.consent.grant("ravi", ["safety_location", "analytics"]);
+    expect(await dpdp.consent.check("ravi", "safety_location")).toEqual({ allowed: false, reason: "guardian-required" });
+    // Tracking isn't barred for them: their lawful guardian can agree to it.
+    expect(await dpdp.consent.check("ravi", "analytics")).toEqual({ allowed: false, reason: "guardian-required" });
+    await dpdp.guardians.link("ravi", "uncle", { kind: "lawful-guardian" });
+    hook.mockImplementationOnce(() => ({ ok: true, method: "rpwd-s15" }));
+    await dpdp.guardians.verify("ravi", {});
+    await dpdp.consent.grant("ravi", ["safety_location", "analytics"], { guardian: "uncle" });
+    expect(await dpdp.consent.check("ravi", "safety_location")).toEqual({ allowed: true });
+    expect(await dpdp.consent.check("ravi", "analytics")).toEqual({ allowed: true });
+  });
+
+  it("lets only the guardian lift an objection made for a ward", async () => {
+    const { dpdp } = setup(make);
+    await dpdp.guardians.setAge("kid", { status: "child", adultOn: "2031-04-05", basis: "document" });
+    await dpdp.guardians.link("kid", "mum", { kind: "parent" });
+    await dpdp.guardians.verify("kid", { token: "ok" });
+    await dpdp.consent.object("kid", ["account"], { guardian: "mum" });
+    expect(await dpdp.consent.check("kid", "account")).toEqual({ allowed: false, reason: "objected" });
+    await expect(dpdp.consent.liftObjection("kid", ["account"])).rejects.toMatchObject({ code: "guardian-required" });
+    expect(await dpdp.consent.check("kid", "account")).toEqual({ allowed: false, reason: "objected" });
+    await dpdp.consent.liftObjection("kid", ["account"], { guardian: "mum" });
+    expect(await dpdp.consent.check("kid", "account")).toEqual({ allowed: true });
+  });
+
+  it("won't take consent from a guardian now recorded as needing a guardian", async () => {
+    const { dpdp } = setup(make);
+    await dpdp.guardians.setAge("kid", { status: "child", adultOn: "2031-04-05", basis: "document" });
+    await dpdp.guardians.link("kid", "mum", { kind: "parent" });
+    await dpdp.guardians.verify("kid", { token: "ok" });
+    await dpdp.guardians.setAge("mum", { status: "child", adultOn: "2028-01-01", basis: "self-declared" });
+    await expect(dpdp.consent.grant("kid", ["marketing_sms"], { guardian: "mum" })).rejects.toMatchObject({ code: "guardian-not-verified" });
+  });
+
+  it("says so when the guardian changed during the check", async () => {
+    const { dpdp, hook } = setup(make);
+    await dpdp.guardians.setAge("kid", { status: "child", adultOn: "2031-04-05", basis: "document" });
+    await dpdp.guardians.link("kid", "mum", { kind: "parent" });
+    hook.mockImplementationOnce(async () => {
+      await dpdp.guardians.link("kid", "dad", { kind: "parent" });
+      return { ok: true, method: "virtual-token" };
+    });
+    await expect(dpdp.guardians.verify("kid", { token: "ok" })).rejects.toMatchObject({ code: "write-conflict" });
+    expect((await dpdp.guardians.status("kid")).guardian).toMatchObject({ id: "dad" });
+    expect((await dpdp.guardians.status("kid")).guardian?.verified).toBeUndefined();
+  });
+
   it("follows Rule 11 for a person with disability: a lawful guardian, checked by appointment, never coming of age", async () => {
     const { dpdp, clock, hook } = setup(make);
     await dpdp.guardians.setAge("ravi", { status: "guarded-adult", basis: "court-order" });
@@ -277,15 +372,17 @@ describe("children's data", () => {
     await expect(dpdp.guardians.status("u1")).rejects.toMatchObject({ code: "invalid-config" });
   });
 
-  it("reads a person's row only for purposes children change", async () => {
+  it("reads a person's row only for purposes Section 9 changes", async () => {
     const store = memoryStore();
     const get = vi.spyOn(store, "getSubject");
     const dpdp = createDpdp({ config, store });
     await dpdp.consent.check("u1", "account");
-    await dpdp.consent.check("u1", "safety_location");
     expect(get).not.toHaveBeenCalled();
-    await dpdp.consent.check("u1", "marketing_sms");
+    // Exempt for children, but a guarded adult's guardian still consents to it (Rule 12 is about children).
+    await dpdp.consent.check("u1", "safety_location");
     expect(get).toHaveBeenCalledTimes(1);
+    await dpdp.consent.check("u1", "marketing_sms");
+    expect(get).toHaveBeenCalledTimes(2);
   });
 
   it("needs a store that keeps dpdp_subjects", () => {

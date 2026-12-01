@@ -6,7 +6,7 @@ import { userEvent } from "@testing-library/user-event";
 import axe from "axe-core";
 import { afterEach, describe, expect, it } from "vitest";
 import * as native from "../src/react-native/index.js";
-import { AgeQuestion, ConsentSettings, GuardianConsent, useAge, useWards } from "../src/react/index.js";
+import { AgeQuestion, ConsentNotice, ConsentSettings, GuardianConsent, useAge, useWards } from "../src/react/index.js";
 import { adultOnFrom } from "../src/react/shared.js";
 import { setupChildren } from "./react-fixture.js";
 
@@ -75,6 +75,17 @@ describe("<AgeQuestion>", () => {
     expect(JSON.stringify(await dpdp.guardians.status("kid"))).not.toContain("2012");
   });
 
+  it("won't send a child's answer without a real date of birth", async () => {
+    const { dpdp, as, wrapper } = setupChildren();
+    as.user = "kid";
+    render(<AgeQuestion />, { wrapper });
+    await userEvent.click(screen.getByRole("button", { name: "No, I'm under 18" }));
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Enter your date of birth, for example 2012-04-05.");
+    expect(screen.getByLabelText("Your date of birth").getAttribute("aria-invalid")).toBe("true");
+    expect((await dpdp.guardians.status("kid")).ageStatus).toBeUndefined();
+  });
+
   it("tells a recorded child they can't answer that they're an adult", async () => {
     const { dpdp, as, wrapper } = setupChildren();
     await dpdp.guardians.setAge("kid", { status: "child", basis: "self-declared" });
@@ -127,6 +138,20 @@ describe("<GuardianConsent>", () => {
     await waitFor(async () => expect(await dpdp.consent.check("kid", "offers")).toEqual({ allowed: false, reason: "guardian-required" }));
   });
 
+  it("\"Continue\" on the notice for existing users leaves a ward's choices as they are", async () => {
+    const { dpdp, wrapper } = await family(true);
+    await dpdp.consent.grant("kid", ["offers"], { guardian: "mum" });
+    function ExistingUsers() {
+      const { wards } = useWards();
+      return wards[0] ? <ConsentNotice ward={wards[0]} kind="existing-users" /> : null;
+    }
+    render(<ExistingUsers />, { wrapper });
+    await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await dpdp.consent.active("kid")).toEqual(["offers"]);
+    expect((await dpdp.consent.history("kid")).map((e) => e.action)).toEqual(["grant"]);
+  });
+
   it("says so when the person isn't a ward", async () => {
     const { wrapper } = await family();
     render(<GuardianConsent ward="someone" />, { wrapper });
@@ -169,6 +194,17 @@ describe("dpdp-kit/react-native for children", () => {
     await userEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(await screen.findByText("Thanks. A parent or guardian will make some choices for you.")).toBeTruthy();
     expect(await dpdp.guardians.status("kid")).toMatchObject({ ageStatus: "child", adultOn: "2028-04-05" });
+  });
+
+  it("<AgeQuestion>: a typed date that doesn't exist isn't sent", async () => {
+    const { dpdp, as, wrapper } = setupChildren();
+    as.user = "kid";
+    render(<native.AgeQuestion />, { wrapper });
+    await userEvent.click(screen.getByRole("button", { name: "No, I'm under 18" }));
+    await userEvent.type(screen.getByLabelText("Your date of birth"), "2010-02-30");
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("Enter your date of birth, for example 2012-04-05.")).toBeTruthy();
+    expect((await dpdp.guardians.status("kid")).ageStatus).toBeUndefined();
   });
 
   it("<GuardianConsent>: the check, then the choices for the ward", async () => {

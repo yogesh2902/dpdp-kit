@@ -39,6 +39,17 @@ describe("children's routes", () => {
     expect((await call(undefined, "GET", "/age")).status).toBe(401);
   });
 
+  it("won't let a child or guarded adult change their own record, even to an earlier adultOn", async () => {
+    const { dpdp, call } = api();
+    await dpdp.guardians.setAge("kid", { status: "child", adultOn: "2031-04-05", basis: "document" });
+    const tomorrow = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    expect(await call("kid", "POST", "/age", { status: "child", adultOn: tomorrow })).toEqual({ status: 409, body: { error: "age-status-locked" } });
+    expect(await dpdp.guardians.status("kid")).toMatchObject({ adultOn: "2031-04-05", ageBasis: "document" });
+    await dpdp.guardians.setAge("ravi", { status: "guarded-adult", basis: "court-order" });
+    expect(await call("ravi", "POST", "/age", { status: "child", adultOn: tomorrow })).toEqual({ status: 409, body: { error: "age-status-locked" } });
+    expect((await dpdp.guardians.status("ravi")).ageStatus).toBe("guarded-adult");
+  });
+
   it("refuses a child's own consent, but not an exempt purpose or a withdrawal", async () => {
     const { dpdp, call } = api();
     await dpdp.guardians.setAge("kid", { status: "child", basis: "self-declared" });

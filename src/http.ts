@@ -349,7 +349,7 @@ async function route<P extends string>(dpdp: Dpdp<P>, req: HttpRequest, options:
       const list = purposes();
       const me = await dpdp.guardians.status(subjectId);
       if (me.needsGuardian) {
-        const rules = list.map((p) => (dpdp.config.purposes[p] ? childRule(dpdp.config.purposes[p]) : "normal"));
+        const rules = list.map((p) => (dpdp.config.purposes[p] ? childRule(dpdp.config.purposes[p], me.ageStatus) : "normal"));
         if (rules.includes("barred")) return fail(403, "child-barred");
         if (rules.includes("guardian")) return fail(403, "guardian-required");
       }
@@ -422,7 +422,7 @@ async function children<P extends string>(
   const is = (m: string, ...pattern: string[]) =>
     method === m && parts.length === pattern.length && pattern.every((p, i) => p.startsWith(":") || p === parts[i]);
   const purposes = () => strings(body.purposes, "purposes") as P[];
-  const refused = (Object.keys(dpdp.config.purposes) as P[]).filter((p) => childRule(dpdp.config.purposes[p]) === "barred");
+  const refusedFor = (s: SubjectStatus) => (Object.keys(dpdp.config.purposes) as P[]).filter((p) => childRule(dpdp.config.purposes[p], s.ageStatus) === "barred");
   const ward = async (s: SubjectStatus): Promise<Ward<P>> => ({
     subjectId: s.subjectId,
     ageStatus: s.ageStatus!,
@@ -431,7 +431,7 @@ async function children<P extends string>(
     verified: s.guardian!.verified !== undefined,
     ...(s.guardian!.verified ? { verifiedBy: s.guardian!.verified.method } : {}),
     consents: await dpdp.consent.active(s.subjectId),
-    refused,
+    refused: refusedFor(s),
   });
   /** The ward, if the signed-in person is their guardian; 404 otherwise, so ids of other people reveal nothing. */
   const mine = async (id: string) => {
@@ -449,6 +449,9 @@ async function children<P extends string>(
     const adultOn = body.adultOn;
     if (adultOn !== undefined && (status !== "child" || typeof adultOn !== "string")) return fail(400, "invalid-adultOn");
     const me = await dpdp.guardians.status(subjectId);
+    // Someone who needs a guardian can't change their own record at all: not to adult, and not to
+    // an earlier adultOn either.
+    if (me.needsGuardian) return fail(409, "age-status-locked");
     if (status === "adult" && me.ageStatus !== undefined && me.ageStatus !== "adult") return fail(409, "age-status-locked");
     if (status === "adult" && me.ageStatus === "adult") return ok(asAge(me) satisfies AgeResponse);
     const saved = await dpdp.guardians.setAge(subjectId, { status, basis: "self-declared", ...(typeof adultOn === "string" ? { adultOn } : {}) });
@@ -465,9 +468,9 @@ async function children<P extends string>(
     return ok({ ward: await ward(await dpdp.guardians.verify(id, details, { guardian: subjectId })) } satisfies VerifyWardResponse<P>);
   }
   if (is("POST", "wards", ":id", "consents")) {
-    await mine(id);
+    const w = await mine(id);
     // Section 9(3): nobody can agree to tracking or targeted advertising for a child.
-    if (purposes().some((p) => refused.includes(p))) return fail(403, "child-barred");
+    if (purposes().some((p) => refusedFor(w).includes(p))) return fail(403, "child-barred");
     const language = typeof body.language === "string" ? (body.language as NoticeLanguage) : undefined;
     const event = await dpdp.consent.grant(id, purposes(), { ...meta, guardian: subjectId, ...(language ? { language } : {}) });
     return ok({ event } satisfies GrantResponse, 201);

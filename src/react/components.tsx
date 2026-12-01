@@ -8,7 +8,7 @@ import { DpdpClientError } from "../client.js";
 import type { Ward } from "../http.js";
 import { useAge, useChanged, useConsents, useDpdpClient, useMyData, useNominees, useNotice, useNoticeLanguages, useRequests, useRights, useWards } from "./hooks.js";
 import { DEFAULT_LABELS, type Labels } from "./labels.js";
-import { adultOnFrom, answerTime, fieldLabel, languageName, noticeParts, show, splitLinks, switchable, todayInIndia } from "./shared.js";
+import { adultOnFrom, answerTime, birthOk, fieldLabel, languageName, noticeParts, show, splitLinks, switchable, todayInIndia } from "./shared.js";
 
 export { DEFAULT_LABELS, type Labels } from "./labels.js";
 
@@ -122,7 +122,8 @@ export function ConsentNotice<P extends string = string>({ language: initial = "
 
   async function finish(granted: P[]) {
     const grant = ward ? granted.filter((p) => !ward.consents.includes(p)) : granted;
-    const withdraw = ward ? ward.consents.filter((p) => !granted.includes(p) && items.some((i) => i.purpose === p)) : [];
+    // Only the consent request changes a ward's choices; "Continue" on the notice for existing users doesn't.
+    const withdraw = ward && kind === "consent" ? ward.consents.filter((p) => !granted.includes(p) && items.some((i) => i.purpose === p)) : [];
     if (grant.length > 0 || withdraw.length > 0) {
       setState("saving");
       try {
@@ -548,7 +549,11 @@ export function PrivacyCentre({ sections = ["consents", "data", "requests", "nom
 }
 
 export interface AgeQuestionProps {
-  /** Ask a person under 18 for their date of birth, to know when they turn 18. Only that day is sent. Default true. */
+  /**
+   * Ask a person under 18 for their date of birth, to know when they turn 18. Only that day is sent.
+   * Default true. Without it, a child stays recorded as a child until you record otherwise with
+   * `guardians.setAge()` on the server.
+   */
   askBirthDate?: boolean;
   /** Called once the answer is recorded. */
   onDone?(answer: { status: "child" | "adult"; adultOn?: string }): void;
@@ -564,7 +569,7 @@ export interface AgeQuestionProps {
 export function AgeQuestion({ askBirthDate = true, onDone, labels, className }: AgeQuestionProps) {
   const l = { ...DEFAULT_LABELS, ...labels };
   const age = useAge();
-  const [step, setStep] = useState<"ask" | "birth" | "saving" | "done" | "failed" | "locked">("ask");
+  const [step, setStep] = useState<"ask" | "birth" | "invalid" | "saving" | "done" | "failed" | "locked">("ask");
   const [birth, setBirth] = useState("");
   const [answer, setAnswer] = useState<"child" | "adult">("adult");
   const id = useId();
@@ -583,10 +588,14 @@ export function AgeQuestion({ askBirthDate = true, onDone, labels, className }: 
 
   function under(e?: FormEvent) {
     e?.preventDefault();
-    const adultOn = birth ? adultOnFrom(birth) : undefined;
-    // A birth date 18 or more years ago answers the question the other way.
-    if (adultOn && adultOn <= todayInIndia()) return send("adult");
-    return send("child", adultOn);
+    if (step === "birth" || step === "invalid") {
+      // Asked for a date of birth: a real one in the past, or nothing is sent.
+      const adultOn = birthOk(birth) ? adultOnFrom(birth) : undefined;
+      if (!adultOn) return setStep("invalid");
+      // A birth date 18 or more years ago answers the question the other way.
+      return adultOn <= todayInIndia() ? send("adult") : send("child", adultOn);
+    }
+    return send("child");
   }
 
   return (
@@ -594,11 +603,23 @@ export function AgeQuestion({ askBirthDate = true, onDone, labels, className }: 
       <h2 id={`${id}-q`} className="dpdp-title">{l.ageQuestion}</h2>
       {step === "done" ? (
         <p className="dpdp-live" role="status">{answer === "child" ? l.ageChildDone : l.ageAdultDone}</p>
-      ) : step === "birth" ? (
-        <form className="dpdp-form" onSubmit={under}>
+      ) : step === "birth" || step === "invalid" ? (
+        <form className="dpdp-form" onSubmit={under} noValidate>
           <label htmlFor={`${id}-birth`}>{l.ageBirthDate}</label>
-          <input id={`${id}-birth`} type="date" value={birth} max={todayInIndia()} aria-describedby={`${id}-hint`} onChange={(e) => setBirth(e.target.value)} />
+          <input
+            id={`${id}-birth`}
+            type="date"
+            value={birth}
+            max={todayInIndia()}
+            required
+            aria-invalid={step === "invalid"}
+            aria-describedby={`${id}-hint${step === "invalid" ? ` ${id}-error` : ""}`}
+            onChange={(e) => setBirth(e.target.value)}
+          />
           <p id={`${id}-hint`} className="dpdp-section-intro">{l.ageBirthDateHint}</p>
+          {step === "invalid" && (
+            <p id={`${id}-error`} className="dpdp-error" role="alert">{l.ageBirthDateInvalid}</p>
+          )}
           <button type="submit" className="dpdp-button">{l.continue}</button>
         </form>
       ) : (

@@ -56,7 +56,7 @@ await dpdp.guardians.setAge(userId, { status: "adult", basis: "self-declared" })
 - **`adultOn`:** the day a child turns 18. Store this, not the date of birth: dpdp-kit doesn't need the birth date.
 - **`basis`:** how you know. `"self-declared"`, `"date-of-birth"`, `"document"` and `"declared-by-guardian"` are common. The [evidence report](../evidence/) counts self-declared adults separately.
 
-Someone recorded as a child stays one until `adultOn`. Changing that early (a corrected birth date, say) needs `override` with the reason, or it throws `age-status-locked`:
+Someone recorded as a child stays one until `adultOn`. Anything that lets them consent for themselves sooner needs `override` with the reason, or it throws `age-status-locked`: recording them as an adult, an earlier `adultOn`, or a guarded adult recorded as a child. Changing between child and guarded adult also ends the guardian link, since Rules 10 and 11 check different things:
 
 ```ts
 await dpdp.guardians.setAge(userId, { status: "adult", basis: "document", override: "Passport checked by support:anita" });
@@ -73,7 +73,7 @@ await dpdp.guardians.link(childId, parentId, { kind: "parent" });
 await dpdp.guardians.verify(childId, { token: digiLockerToken });
 ```
 
-`link()` records who consents for the child. `kind` is `"parent"` or `"lawful-guardian"`. An adult with disability has a `"lawful-guardian"` only. Someone who needs a guardian themselves can't be one. Linking a different guardian replaces the old one, who then has to be checked again.
+`link()` records who consents for the child. `kind` is `"parent"` or `"lawful-guardian"`. An adult with disability has a `"lawful-guardian"` only. Someone who needs a guardian themselves can't be one. Linking a different guardian replaces the old one. The new guardian has to be checked, and only their consents count from then on: the old guardian's grants stop counting, so ask the new one to confirm what they want.
 
 `verify()` calls your check and records the result. You write the check and pass it to `createDpdp`:
 
@@ -136,14 +136,18 @@ await dpdp.consent.check(childId, "offers");     // { allowed: false, reason: "g
 await dpdp.consent.check(childId, "analytics");  // { allowed: false, reason: "child-barred" }
 ```
 
-For a child before `adultOn`, and for a guarded adult:
+For a child before `adultOn`:
 
 | Purpose | Allowed when |
 |---|---|
 | Exempt under the Fourth Schedule (`childExempt`) | As for anyone else |
 | With `tracking` | Never: `child-barred` |
-| Consent | A verified guardian granted it and nobody withdrew it. The child's own grant doesn't count: `guardian-required` |
+| Consent | The guardian linked and verified now granted it, and nobody withdrew it. The child's own grant doesn't count: `guardian-required` |
 | Legitimate use | As for anyone else (see below) |
+
+For a guarded adult (Rule 11), only Section 9(1) applies. Section 9(3) and the Fourth Schedule are about children. Every consent purpose, `tracking` and `childExempt` ones included, needs their lawful guardian's consent. Legitimate uses are as for anyone else.
+
+Someone who needs a guardian can withdraw a consent or object to a Section 7(a) use themselves. Only their guardian can lift an objection: `liftObjection()` without `{ guardian }` is refused with `guardian-required`.
 
 `has()` is `check().allowed`. `active()` lists only the purposes that count. The guards answer 403 with the reason:
 
@@ -157,7 +161,7 @@ Section 9(1) asks for a parent's consent "before processing any personal data of
 
 ## The Fourth Schedule
 
-Rule 12 lifts Section 9(1) and 9(3) for some organisations (Part A) and purposes (Part B), each "restricted to the extent necessary". Mark an exempt purpose with the item and how you limit it:
+Rule 12 lifts Section 9(1) and 9(3) for some organisations (Part A) and purposes (Part B), each "restricted to the extent necessary". It applies to children only, not to guarded adults. Mark an exempt purpose with the item and how you limit it:
 
 ```ts
 purposes: {
@@ -201,7 +205,7 @@ A child counts as an adult from the start of `adultOn` in UTC, which is 5:30 am 
 
 ## Screens and routes
 
-The [HTTP API](../http/#routes) serves the person's age (`GET` and `POST /age`) and a guardian's wards (`/wards`), and refuses a child's own consent with 403 `guardian-required`. A person can say they are a child, or an adult when nothing is recorded. Only your code, with `setAge()`, records someone as having a lawful guardian, or a child as an adult early.
+The [HTTP API](../http/#routes) serves the person's age (`GET` and `POST /age`) and a guardian's wards (`/wards`), and refuses a child's own consent with 403 `guardian-required`. A person can say they are a child, or an adult when nothing is recorded. Someone who already needs a guardian can't change their own record at all (409 `age-status-locked`). Only your code, with `setAge()`, records someone as having a lawful guardian, or a child as an adult early.
 
 [React](../react/#children) and [React Native](../react-native/) have `<AgeQuestion>` and `<GuardianConsent>`, with `useAge()` and `useWards()` for screens of your own. Linking a parent to a child stays in your code: decide how you accept that someone is the parent, then call `guardians.link()`.
 

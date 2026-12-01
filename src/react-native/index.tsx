@@ -9,7 +9,7 @@ import { DpdpClientError } from "../client.js";
 import type { Ward } from "../http.js";
 import { useAge, useChanged, useConsents, useDpdpClient, useMyData, useNominees, useNotice, useNoticeLanguages, useRequests, useRights, useWards } from "../react/hooks.js";
 import { DEFAULT_LABELS, type Labels } from "../react/labels.js";
-import { adultOnFrom, answerTime, fieldLabel, languageName, noticeParts, show, splitLinks, switchable, todayInIndia } from "../react/shared.js";
+import { adultOnFrom, answerTime, birthOk, fieldLabel, languageName, noticeParts, show, splitLinks, switchable, todayInIndia } from "../react/shared.js";
 
 /** Whether the server refused because a parent or guardian has to choose (Section 9). */
 const forGuardian = (err: unknown) => err instanceof DpdpClientError && (err.code === "guardian-required" || err.code === "child-barred");
@@ -219,7 +219,8 @@ export function ConsentNotice<P extends string = string>({ language: initial = "
 
   async function finish(granted: P[]) {
     const grant = ward ? granted.filter((p) => !ward.consents.includes(p)) : granted;
-    const withdraw = ward ? ward.consents.filter((p) => !granted.includes(p) && items.some((i) => i.purpose === p)) : [];
+    // Only the consent request changes a ward's choices; "Continue" on the notice for existing users doesn't.
+    const withdraw = ward && kind === "consent" ? ward.consents.filter((p) => !granted.includes(p) && items.some((i) => i.purpose === p)) : [];
     if (grant.length > 0 || withdraw.length > 0) {
       setState("saving");
       try {
@@ -627,7 +628,11 @@ export function PrivacyCentre({ sections = ["consents", "data", "requests", "nom
 }
 
 export interface AgeQuestionProps extends ScreenProps {
-  /** Ask a person under 18 for their date of birth, to know when they turn 18. Only that day is sent. Default true. */
+  /**
+   * Ask a person under 18 for their date of birth, to know when they turn 18. Only that day is sent.
+   * Default true. Without it, a child stays recorded as a child until you record otherwise with
+   * `guardians.setAge()` on the server.
+   */
   askBirthDate?: boolean;
   onDone?(answer: { status: "child" | "adult"; adultOn?: string }): void;
 }
@@ -639,7 +644,7 @@ export interface AgeQuestionProps extends ScreenProps {
 export function AgeQuestion({ askBirthDate = true, onDone, ...look }: AgeQuestionProps) {
   const { l, s } = useLook(look);
   const age = useAge();
-  const [step, setStep] = useState<"ask" | "birth" | "saving" | "done" | "failed" | "locked">("ask");
+  const [step, setStep] = useState<"ask" | "birth" | "invalid" | "saving" | "done" | "failed" | "locked">("ask");
   const [birth, setBirth] = useState("");
   const [answer, setAnswer] = useState<"child" | "adult">("adult");
 
@@ -655,9 +660,13 @@ export function AgeQuestion({ askBirthDate = true, onDone, ...look }: AgeQuestio
     }
   }
   function under() {
-    const adultOn = birth ? adultOnFrom(birth.trim()) : undefined;
-    if (adultOn && adultOn <= todayInIndia()) return send("adult");
-    return send("child", adultOn);
+    if (step === "birth" || step === "invalid") {
+      // Typed by hand, so checked: a real date in the past, or nothing is sent.
+      const adultOn = birthOk(birth.trim()) ? adultOnFrom(birth.trim()) : undefined;
+      if (!adultOn) return setStep("invalid");
+      return adultOn <= todayInIndia() ? send("adult") : send("child", adultOn);
+    }
+    return send("child");
   }
 
   return (
@@ -667,11 +676,12 @@ export function AgeQuestion({ askBirthDate = true, onDone, ...look }: AgeQuestio
       </Text>
       {step === "done" ? (
         <Live text={answer === "child" ? l.ageChildDone : l.ageAdultDone} s={s} />
-      ) : step === "birth" ? (
+      ) : step === "birth" || step === "invalid" ? (
         <View style={{ gap: 6 }}>
           <Text style={s.label}>{l.ageBirthDate}</Text>
           <TextInput style={s.input} value={birth} onChangeText={setBirth} placeholder="YYYY-MM-DD" keyboardType="numbers-and-punctuation" accessibilityLabel={l.ageBirthDate} accessibilityHint={l.ageBirthDateHint} />
           <Text style={s.small}>{l.ageBirthDateHint}</Text>
+          {step === "invalid" ? <Live text={l.ageBirthDateInvalid} error s={s} /> : null}
           <Button label={l.continue} onPress={under} s={s} />
         </View>
       ) : (
