@@ -466,6 +466,8 @@ async function children<P extends string>(
   }
   if (is("POST", "wards", ":id", "consents")) {
     await mine(id);
+    // Section 9(3): nobody can agree to tracking or targeted advertising for a child.
+    if (purposes().some((p) => refused.includes(p))) return fail(403, "child-barred");
     const language = typeof body.language === "string" ? (body.language as NoticeLanguage) : undefined;
     const event = await dpdp.consent.grant(id, purposes(), { ...meta, guardian: subjectId, ...(language ? { language } : {}) });
     return ok({ event } satisfies GrantResponse, 201);

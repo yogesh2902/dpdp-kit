@@ -65,6 +65,7 @@ describe("children's routes", () => {
     const verified = await call("mum", "POST", "/wards/kid/verify", { details: { token: "ok" } });
     expect(verified.body.ward).toMatchObject({ verified: true, verifiedBy: "virtual-token" });
 
+    expect(await call("mum", "POST", "/wards/kid/consents", { purposes: ["offers", "analytics"] })).toEqual({ status: 403, body: { error: "child-barred" } });
     const grant = await call("mum", "POST", "/wards/kid/consents", { purposes: ["offers"] });
     expect(grant.status).toBe(201);
     expect(grant.body.event.evidence).toMatchObject({ ip: "203.0.113.7", "dpdp:guardian": "mum", "dpdp:verifiedBy": "virtual-token" });

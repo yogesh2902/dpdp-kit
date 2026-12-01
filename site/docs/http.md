@@ -67,7 +67,7 @@ With `children` in the config (new in 0.7, see [Children](../children/)):
 | `POST /age` | `{ status, adultOn? }`: they say they are a child, or an adult when nothing is recorded. A recorded child can't say they are an adult (409 `age-status-locked`) |
 | `GET /wards` | The people they are a parent or guardian for, with each one's consents and the purposes refused for children |
 | `POST /wards/:id/verify` | `{ details }`: runs your `verifyGuardian` check (403 `guardian-verification-failed` if it says no) |
-| `POST /wards/:id/consents` | `{ purposes, language? }`: grant for the ward, as their checked guardian |
+| `POST /wards/:id/consents` | `{ purposes, language? }`: grant for the ward, as their checked guardian. A `tracking` purpose answers 403 `child-barred` |
 | `POST /wards/:id/consents/withdraw` | `{ purposes }`: withdraw for the ward |
 
 A child's own `POST /consents` answers 403 `guardian-required`, or `child-barred` for a `tracking` purpose. Purposes exempt under the Fourth Schedule, and withdrawals, work as for anyone. Ward routes answer 404 `not-a-ward` for anyone who isn't the person's linked guardian. Without `children`, these routes answer 404.
