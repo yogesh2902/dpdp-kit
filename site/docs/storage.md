@@ -143,7 +143,8 @@ const dpdp = createDpdp({
 });
 ```
 
-- Records go into `dpdp_*` collections. The store creates their indexes before its first write, including the unique `(subjectId, seq)` index that keeps each consent chain from forking. Call `createMongoIndexes(db)` from a deploy script if the app's user can't create indexes.
+- Records go into `dpdp_*` collections. The store creates their indexes before its first write, including the unique `(subjectId, seq)` index that keeps each consent chain from forking. `dpdp_subjects` is the exception: its indexes, and so the collection, are created only when [children's data](../children/) or [inactivity erasure](../inactivity/) first use it, so an app with neither never has it.
+- Call `createMongoIndexes(db)` from a deploy script if the app's user can't create indexes. It creates every collection's indexes, `dpdp_subjects` included; pass `{ subjects: false }` to leave that one out when the config sets neither `children` nor `inactivity`.
 - In the data map, `table` is a collection, or a Mongoose model name with `schema`. Fields are document paths, so `"address.city"` works. With a Mongoose schema, `id` means `_id`.
 - Pass `ObjectId` to find people by an ObjectId `_id`. Ids that look like numbers also match number fields.
 - Erasure removes a field (`$unset`), or sets the field's `erase` replacement.

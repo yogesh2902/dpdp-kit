@@ -157,7 +157,8 @@ CREATE TABLE IF NOT EXISTS dpdp_subjects (
   version int NOT NULL,
   updated_at datetime(3) NOT NULL,
   INDEX dpdp_subjects_guardian_idx (guardian_id),
-  INDEX dpdp_subjects_active_idx (last_active_at)
+  INDEX dpdp_subjects_active_idx (last_active_at),
+  INDEX dpdp_subjects_age_idx (age_status, adult_on)
 );`;
 
 /** What a statement answers: rows for a SELECT, or how many rows a write affected. */
@@ -523,8 +524,8 @@ export function mysqlStore(db: MysqlDatabase): DpdpStore & AccessLogStore & Brea
     async listComingOfAge(filter) {
       return (
         await rows(
-          `SELECT ${select(SUBJECT_COLUMNS)} FROM dpdp_subjects WHERE age_status = 'child' AND adult_on <= $1 ORDER BY adult_on ASC, subject_id ASC LIMIT $2`,
-          [filter.on, filter.limit],
+          `SELECT ${select(SUBJECT_COLUMNS)} FROM dpdp_subjects WHERE age_status = 'child' AND adult_on <= $1 ORDER BY adult_on ASC, subject_id ASC LIMIT ${Math.max(0, Math.floor(filter.limit))}`,
+          [filter.on],
         )
       ).map(subjectFromRow);
     },

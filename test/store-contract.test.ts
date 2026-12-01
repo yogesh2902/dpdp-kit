@@ -4,7 +4,7 @@
 // server when DPDP_MYSQL_URL is set (CI runs one with its session in IST).
 import { DatabaseSync } from "node:sqlite";
 import { PGlite } from "@electric-sql/pglite";
-import { MongoClient } from "mongodb";
+import { type Db, MongoClient } from "mongodb";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import mysql from "mysql2/promise";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -12,8 +12,8 @@ import type { AccessEntry, AccessLogStore } from "../src/access.js";
 import type { Breach, BreachStore } from "../src/breach.js";
 import { DPDP_DDL } from "../src/ddl.js";
 import { SeqConflictError } from "../src/errors.js";
-import { memoryStore } from "../src/index.js";
-import { mongoStore } from "../src/mongodb.js";
+import { createDpdp, defineConfig, memoryStore } from "../src/index.js";
+import { createMongoIndexes, mongoStore } from "../src/mongodb.js";
 import { MYSQL_DDL, mysqlStore } from "../src/mysql.js";
 import type { NoticeStore, PrivacyNotice } from "../src/notice.js";
 import type { ErasureTask, RightsRequest } from "../src/records.js";
@@ -90,6 +90,16 @@ const notice = (version: string, language: "en" | "hi" = "en"): PrivacyNotice =>
   items: [{ purpose: "offers", description: "Offers by SMS", data: [{ label: "Mobile number", category: "contact", fields: ["users.phone"] }] }],
   links: { website: "https://chai.example", withdraw: "Settings", rights: "https://chai.example/privacy" },
   text: "Privacy notice: Chai & Co",
+});
+
+/** A config with neither `children` nor `inactivity`. */
+const consentOnly = defineConfig({
+  fiduciary: { name: "Chai & Co" },
+  purposes: {
+    receipts: { basis: "legitimate-use", legitimateUse: "7(a)", retain: "while-active" },
+    offers: { basis: "consent", retain: { afterWithdrawal: "0d" } },
+  },
+  data: { users: { table: "users", subject: "id", fields: { phone: { category: "contact", purposes: ["receipts", "offers"] } } } },
 });
 
 function contract(make: () => Promise<FullStore>) {
@@ -309,6 +319,27 @@ function contract(make: () => Promise<FullStore>) {
     expect((await store.listComingOfAge({ on: "2030-01-01", limit: 1 }))[0]).toEqual({ ...rows[1], version: 1, updatedAt: T(0) });
   });
 
+  it("subjects: deleted, and gone from wards, inactivity, coming of age and the counts", async () => {
+    const store = await make();
+    expect(await store.deleteSubject("nobody")).toBe(false);
+    const ward: SubjectWrite = { subjectId: "k1", ageStatus: "child", adultOn: "2030-01-01", guardianId: "g1", data: { age: { basis: "self-declared" } } };
+    expect(await store.putSubject(ward, undefined, T(0))).toBe(true);
+    await store.touchSubject("k1", T(5));
+    await store.touchSubject("u2", T(10));
+    expect((await store.listWards("g1")).map((s) => s.subjectId)).toEqual(["k1"]);
+    expect((await store.listInactive({ before: T(50), warned: false, limit: 10 })).map((s) => s.subjectId)).toEqual(["k1", "u2"]);
+
+    expect(await store.deleteSubject("k1")).toBe(true);
+    expect(await store.deleteSubject("k1")).toBe(false);
+    expect(await store.getSubject("k1")).toBeUndefined();
+    expect(await store.listWards("g1")).toEqual([]);
+    expect((await store.listInactive({ before: T(50), warned: false, limit: 10 })).map((s) => s.subjectId)).toEqual(["u2"]);
+    expect(await store.listComingOfAge({ on: "2031-01-01", limit: 10 })).toEqual([]);
+    expect(await store.countSubjects()).toEqual({ total: 1, adult: 0, child: 0, guardedAdult: 0, unknown: 1, warned: 0 });
+    expect(await store.countAgeBases()).toEqual([{ count: 1 }]);
+    expect(await store.getSubject("u2")).toMatchObject({ subjectId: "u2", lastActiveAt: T(10) });
+  });
+
   it("subjects: counts by age status and basis", async () => {
     const store = await make();
     const put = (subjectId: string, ageStatus: SubjectWrite["ageStatus"], basis?: string) =>
@@ -396,6 +427,38 @@ describe("mongo store", () => {
     await server?.stop();
   });
   contract(async () => mongoStore(client.db(`contract${++n}`)));
+
+  const collections = async (db: Db) => (await db.listCollections({}, { nameOnly: true }).toArray()).map((c) => c.name);
+
+  it("leaves dpdp_subjects uncreated for an app that uses neither children nor inactivity", async () => {
+    const db = client.db("consent-only");
+    const store = mongoStore(db);
+    const dpdp = createDpdp({ config: consentOnly, store });
+    await dpdp.consent.grant("u1", ["offers"]);
+    await dpdp.consent.withdraw("u1", ["offers"]);
+    await dpdp.daily();
+    expect(await store.deleteSubject("u1")).toBe(false); // deleting an account doesn't create it either
+    expect(await collections(db)).toContain("dpdp_consent_events");
+    expect(await collections(db)).not.toContain("dpdp_subjects");
+
+    // The first per-person call creates it, with its indexes.
+    expect(await store.getSubject("u1")).toBeUndefined();
+    expect(await collections(db)).toContain("dpdp_subjects");
+    expect((await db.collection("dpdp_subjects").indexes()).map((i) => i.name)).toEqual(
+      expect.arrayContaining(["dpdp_guardian", "dpdp_last_active", "dpdp_age_adult_on"]),
+    );
+  });
+
+  it("createMongoIndexes creates every collection, dpdp_subjects unless told not to", async () => {
+    const without = client.db("indexes-without-subjects");
+    await createMongoIndexes(without, { subjects: false });
+    expect(await collections(without)).toContain("dpdp_consent_events");
+    expect(await collections(without)).not.toContain("dpdp_subjects");
+
+    const all = client.db("indexes-all");
+    await createMongoIndexes(all);
+    expect((await all.collection("dpdp_subjects").indexes()).map((i) => i.name)).toContain("dpdp_age_adult_on");
+  });
 });
 
 /** A fresh in-memory SQLite database with the tables. */

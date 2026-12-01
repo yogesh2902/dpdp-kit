@@ -69,6 +69,7 @@ const INDEXES: Record<keyof typeof COLLECTIONS, Doc[]> = {
   subjects: [
     { key: { guardianId: 1 }, name: "dpdp_guardian" },
     { key: { lastActiveAt: 1, _id: 1 }, name: "dpdp_last_active" },
+    { key: { ageStatus: 1, adultOn: 1, _id: 1 }, name: "dpdp_age_adult_on" },
   ],
   notices: [
     { key: { breachId: 1, subjectId: 1 }, name: "dpdp_breach_subject", unique: true },
@@ -82,13 +83,30 @@ const resolveDb = (source: MongoDbSource): MongoDbLike => {
   return db;
 };
 
-/**
- * Create the indexes dpdp-kit's collections need. The store does this itself before its first
- * write; call it from a migration or deploy script if your app user can't create indexes.
- */
-export async function createMongoIndexes(source: MongoDbSource): Promise<void> {
+type CollectionKey = keyof typeof COLLECTIONS;
+
+async function indexCollections(source: MongoDbSource, keys: readonly CollectionKey[]): Promise<void> {
   const db = resolveDb(source);
-  await Promise.all(Object.entries(INDEXES).map(([k, specs]) => db.collection(COLLECTIONS[k as keyof typeof COLLECTIONS]).createIndexes(specs)));
+  await Promise.all(keys.map((k) => db.collection(COLLECTIONS[k]).createIndexes(INDEXES[k])));
+}
+
+export interface MongoIndexOptions {
+  /**
+   * Also create `dpdp_subjects` and its indexes, which only children's data and inactivity erasure
+   * use. Default true; pass false for an app that uses neither, so the collection isn't created.
+   */
+  subjects?: boolean;
+}
+
+/**
+ * Create the indexes dpdp-kit's collections need. The store does this itself: before its first use
+ * for every collection but `dpdp_subjects`, and before its first per-person call (children's data,
+ * inactivity) for that one. Call it from a migration or deploy script if your app user can't create
+ * indexes.
+ */
+export async function createMongoIndexes(source: MongoDbSource, options: MongoIndexOptions = {}): Promise<void> {
+  const keys = (Object.keys(INDEXES) as CollectionKey[]).filter((k) => k !== "subjects" || options.subjects !== false);
+  await indexCollections(source, keys);
 }
 
 /** Duplicate key errors: code 11000, on the error or in the server's response. */
@@ -169,13 +187,24 @@ const BATCH = 1000;
  * ```
  */
 export function mongoStore(source: MongoDbSource): DpdpStore & AccessLogStore & BreachStore & NoticeStore & StatsStore & SubjectStore {
+  // `dpdp_subjects` gets its indexes (which creates it) only once a per-person method is called, so
+  // an app that uses neither children's data nor inactivity erasure never has the collection.
   let ready: Promise<void> | undefined;
-  const col = async (name: keyof typeof COLLECTIONS) => {
-    ready ??= createMongoIndexes(source).catch((err: unknown) => {
-      ready = undefined; // try again next time
-      throw err;
-    });
-    await ready;
+  let subjectsReady: Promise<void> | undefined;
+  const col = async (name: CollectionKey) => {
+    if (name === "subjects") {
+      subjectsReady ??= indexCollections(source, ["subjects"]).catch((err: unknown) => {
+        subjectsReady = undefined; // try again next time
+        throw err;
+      });
+      await subjectsReady;
+    } else {
+      ready ??= createMongoIndexes(source, { subjects: false }).catch((err: unknown) => {
+        ready = undefined; // try again next time
+        throw err;
+      });
+      await ready;
+    }
     return resolveDb(source).collection(COLLECTIONS[name]);
   };
 
@@ -467,7 +496,8 @@ export function mongoStore(source: MongoDbSource): DpdpStore & AccessLogStore & 
       return (await (await col("subjects")).find({ guardianId }, { sort: { _id: 1 } }).toArray()).map(subjectFromDoc);
     },
     async deleteSubject(subjectId) {
-      return (await (await col("subjects")).deleteMany({ _id: subjectId })).deletedCount === 1;
+      // By _id, which needs no index: deleting an account doesn't create the collection for nothing.
+      return (await resolveDb(source).collection(COLLECTIONS.subjects).deleteMany({ _id: subjectId })).deletedCount === 1;
     },
     async listComingOfAge(filter) {
       const docs = await (await col("subjects"))

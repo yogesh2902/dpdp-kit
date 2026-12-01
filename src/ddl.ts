@@ -116,7 +116,8 @@ export const SUBJECTS_DDL = `CREATE TABLE IF NOT EXISTS dpdp_subjects (
   updated_at timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS dpdp_subjects_guardian_idx ON dpdp_subjects (guardian_id);
-CREATE INDEX IF NOT EXISTS dpdp_subjects_active_idx ON dpdp_subjects (last_active_at);`;
+CREATE INDEX IF NOT EXISTS dpdp_subjects_active_idx ON dpdp_subjects (last_active_at);
+CREATE INDEX IF NOT EXISTS dpdp_subjects_age_idx ON dpdp_subjects (age_status, adult_on);`;
 
 /** Every dpdp-kit table as plain SQL. */
 export const DPDP_DDL = `${CONSENT_EVENTS_DDL}\n${RECORDS_DDL}\n${ACCESS_LOG_DDL}\n${BREACH_DDL}\n${PRIVACY_NOTICES_DDL}\n${SUBJECTS_DDL}`;

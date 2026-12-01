@@ -118,6 +118,23 @@ describe("prismaSchema", () => {
       expect(table.columns.map((c) => c.name), table.name).toEqual(ddlColumns);
     }
   });
+
+  it("PRISMA_MODELS have DPDP_DDL's indexes, on the same columns", () => {
+    const tables = prismaSchema(PRISMA_MODELS).tables;
+    const column = (table: string, key: string) => {
+      const t = tables.find((x) => x.name === table)!;
+      return t.columns.find((c) => (c.key ?? c.name) === key)?.name ?? key;
+    };
+    const prisma = [...PRISMA_MODELS.matchAll(/model \w+ \{([^}]*)\}/g)].flatMap(([, body]) => {
+      const table = /@@map\("(\w+)"\)/.exec(body!)![1]!;
+      return [...body!.matchAll(/@@index\(\[([^\]]*)\], map: "(\w+)"\)/g)].map(
+        ([, keys, name]) => `${name} ON ${table} (${keys!.split(",").map((k) => column(table, k.trim())).join(", ")})`,
+      );
+    });
+    const ddl = [...DPDP_DDL.matchAll(/CREATE INDEX IF NOT EXISTS (.+);/g)].map(([, index]) => index!);
+    expect(prisma.sort()).toEqual(ddl.sort());
+    expect(ddl).toContain("dpdp_subjects_age_idx ON dpdp_subjects (age_status, adult_on)");
+  });
 });
 
 describe("Prisma store and data access (PGlite)", () => {

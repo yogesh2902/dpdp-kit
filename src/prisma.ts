@@ -318,6 +318,7 @@ model DpdpSubject {
 
   @@index([guardianId], map: "dpdp_subjects_guardian_idx")
   @@index([lastActiveAt], map: "dpdp_subjects_active_idx")
+  @@index([ageStatus, adultOn], map: "dpdp_subjects_age_idx")
   @@map("dpdp_subjects")
 }
 

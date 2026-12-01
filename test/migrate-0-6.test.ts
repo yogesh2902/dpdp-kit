@@ -35,6 +35,8 @@ describe.each(backends)("0.6 tables with the $name store", (backend) => {
 
     await client.exec(MIGRATE_0_6_DDL);
     await client.exec(MIGRATE_0_6_DDL); // twice is fine
+    const indexes = await client.query<{ indexname: string }>(`SELECT indexname FROM pg_indexes WHERE tablename = 'dpdp_subjects' ORDER BY 1`);
+    expect(indexes.rows.map((r) => r.indexname)).toEqual(["dpdp_subjects_active_idx", "dpdp_subjects_age_idx", "dpdp_subjects_guardian_idx", "dpdp_subjects_pkey"]);
 
     await store.touchSubject("u1", "2026-12-02T10:00:00.000Z");
     expect(await store.getSubject("u1")).toMatchObject({ subjectId: "u1", lastActiveAt: "2026-12-02T10:00:00.000Z", version: 1 });

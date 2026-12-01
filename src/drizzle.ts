@@ -168,7 +168,11 @@ export const subjects = pgTable(
     version: integer("version").notNull(),
     updatedAt: ts("updated_at").notNull(),
   },
-  (t) => [index("dpdp_subjects_guardian_idx").on(t.guardianId), index("dpdp_subjects_active_idx").on(t.lastActiveAt)],
+  (t) => [
+    index("dpdp_subjects_guardian_idx").on(t.guardianId),
+    index("dpdp_subjects_active_idx").on(t.lastActiveAt),
+    index("dpdp_subjects_age_idx").on(t.ageStatus, t.adultOn),
+  ],
 );
 
 /** The people affected by each breach, and whether they've been told (Rule 7(1)). */
