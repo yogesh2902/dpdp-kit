@@ -157,6 +157,42 @@ model Product {
   });
 });
 
+describe("dpdp-kit init: join tables and accounts linked to users", () => {
+  const col = (name: string) => ({ name, notNull: false, type: "string" as const });
+  const table = (name: string, ...columns: string[]) => ({ name, columns: columns.map(col) });
+  const schema: Schema = {
+    tables: [
+      table("users", "id", "email", "owner_user_id"),
+      table("students", "id", "email"),
+      table("project_members", "id", "user_id", "phone"),
+      table("org_users", "id", "user_id", "work_email"),
+      table("customers", "id", "user_id", "phone"),
+      table("course_students", "id", "student_id", "phone"),
+      table("auth_users", "id", "email"),
+      { ...table("addresses", "id", "account", "street"), references: [{ columns: ["account"], table: "users" }] },
+    ],
+  };
+  const subjects = () => Object.fromEntries(planInit(schema).tables.map((t) => [t.table.name, t.subject?.name]));
+
+  it("uses the link to the person, not the row's own id", () => {
+    expect(subjects()).toEqual({
+      users: "id",
+      students: "id",
+      project_members: "user_id",
+      org_users: "user_id",
+      customers: "user_id",
+      course_students: "student_id",
+      auth_users: "id",
+      addresses: "account",
+    });
+  });
+
+  it("keeps a people table's own id when nothing links it to another people table", () => {
+    const alone: Schema = { tables: [table("customers", "id", "user_id", "phone")] };
+    expect(planInit(alone).tables[0]!.subject?.name).toBe("id");
+  });
+});
+
 describe("dpdp-kit init: nested Mongoose paths", () => {
   it("lists each nested path of a collection with no subject in notPersonal, and the audit accepts them", async () => {
     const { Mongoose } = await import("mongoose");
@@ -209,6 +245,15 @@ describe("dpdp-kit init: the command", () => {
     expect((await run(runInit, [], other)).out).toContain("dpdp.config.mjs already exists");
   });
 
+  it("won't write a second default config with --out next to an existing one", async () => {
+    const dir = prismaApp();
+    writeFileSync(join(dir, "dpdp.config.ts"), "// mine\n");
+    const refused = await run(runInit, ["--out", "dpdp.config.mjs"], dir);
+    expect(refused.code).toBe(1);
+    expect(refused.out).toContain("dpdp.config.ts already exists");
+    expect(existsSync(join(dir, "dpdp.config.mjs"))).toBe(false);
+  });
+
   it("--stdout prints the config and writes nothing, even next to an existing one", async () => {
     const dir = prismaApp();
     writeFileSync(join(dir, "dpdp.config.ts"), "// mine\n");
@@ -242,6 +287,32 @@ describe("dpdp-kit init: the command", () => {
     const fromModels = await run(runInit, ["--stdout"], mongoose);
     expect(fromModels.code).toBe(0);
     expect(fromModels.out).toContain("started this from src/models.ts");
+  });
+
+  it("reads drizzle.config's top-level schema, a folder of schema files, and not migrations.schema", async () => {
+    const dir = tmp();
+    mkdirSync(join(dir, "drizzle"));
+    mkdirSync(join(dir, "src", "db", "schema"), { recursive: true });
+    writeFileSync(join(dir, "src", "db", "schema", "users.ts"), `export * from ${JSON.stringify(join(fixtures, "schema.ts"))};\n`);
+    writeFileSync(join(dir, "src", "db", "schema", "enums.ts"), `export const roles = ["admin", "member"] as const;\n`);
+    writeFileSync(
+      join(dir, "drizzle.config.ts"),
+      `export default { dialect: "postgresql", out: "./drizzle", migrations: { schema: "drizzle", table: "migrations" }, schema: "./src/db/schema" };\n`,
+    );
+    const { code, out } = await run(runInit, ["--stdout"], dir);
+    expect(code).toBe(0);
+    expect(out).toContain("started this from src/db/schema");
+    expect(out).toContain('subject: "user_id"');
+  });
+
+  it("asks for --schema when drizzle.config lists several schema files", async () => {
+    const dir = tmp();
+    writeFileSync(join(dir, "drizzle.config.ts"), `export default { schema: ["./a.ts", "./b.ts"] };\n`);
+    writeFileSync(join(dir, "a.ts"), "export {};\n");
+    writeFileSync(join(dir, "b.ts"), "export {};\n");
+    const { code, out } = await run(runInit, [], dir);
+    expect(code).toBe(1);
+    expect(out).toContain("No schema found");
   });
 
   it("says where it looked when there's no schema, or the one given is missing", async () => {

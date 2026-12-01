@@ -508,8 +508,8 @@ export function mysqlStore(db: MysqlDatabase): DpdpStore & AccessLogStore & Brea
       return (
         await rows(
           `SELECT ${select(SUBJECT_COLUMNS)} FROM dpdp_subjects WHERE last_active_at < $1 AND (CASE WHEN ${WARNED_SQL} THEN 1 ELSE 0 END) = $2
-           ORDER BY last_active_at ASC, subject_id ASC LIMIT $3`,
-          [dt(filter.before), filter.warned ? 1 : 0, filter.limit],
+           ORDER BY last_active_at ASC, subject_id ASC LIMIT ${Math.max(0, Math.floor(filter.limit))}`,
+          [dt(filter.before), filter.warned ? 1 : 0],
         )
       ).map(subjectFromRow);
     },

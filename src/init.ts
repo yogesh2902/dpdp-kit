@@ -7,8 +7,8 @@ import { eraseConflict, OWN_TABLE_PREFIX, type Schema, type SchemaColumn, type S
 /** Tables that hold people themselves: their own id is the subject column. */
 const PEOPLE_TABLES = new Set(["user", "customer", "member", "person", "people", "client", "subscriber", "patient", "student", "employee"]);
 
-/** `user_id`, `customerId`, `owner_user_id`: a column that says whose row it is. */
-const SUBJECT_WORDS = new Set(["user", "customer", "member", "owner"]);
+/** `user_id`, `customerId`, `owner_user_id`, `student_id`: a column that says whose row it is. (`client_id` is too often an OAuth client.) */
+const SUBJECT_WORDS = new Set([...[...PEOPLE_TABLES].filter((w) => w !== "client"), "owner"]);
 
 /** Names a guess matches that can tell you the person is under 18. */
 const CHILD_SIGNALS = new Set(["date of birth", "birth date", "birthdate", "birthday", "dob", "age"]);
@@ -54,23 +54,44 @@ function isPeopleTable(table: SchemaTable): boolean {
   });
 }
 
-function subjectColumn(table: SchemaTable, people: Set<string>): SchemaColumn | undefined {
-  if (isPeopleTable(table)) {
-    const own = table.columns.find((c) => names(c).some((n) => ID_COLUMNS.has(n)));
-    if (own) return own;
+/** The singular people word a table is named for: `users` and `org_users` → `user`. */
+function peopleWord(table: SchemaTable): string | undefined {
+  for (const n of names(table)) {
+    const tokens = tokenize(n);
+    const last = tokens.length > 0 ? singular(tokens[tokens.length - 1]!) : undefined;
+    if (last && PEOPLE_TABLES.has(last)) return last;
   }
+  return undefined;
+}
+
+/**
+ * The column that says whose row it is. A people table's own id, unless the table links to another
+ * people table: `project_members.user_id`, `customers.user_id` (when there's a `users` table), or a
+ * foreign key to one. Then the person is the one in that other table, and erasure looks them up by
+ * the link.
+ */
+function subjectColumn(table: SchemaTable, people: readonly SchemaTable[]): SchemaColumn | undefined {
+  const others = people.filter((p) => p !== table);
+  // Only tables named for people alone (`users`, not `org_users`) count as where a link points.
+  const otherWords = new Set(others.filter((p) => names(p).some((n) => tokenize(n).length === 1)).map(peopleWord));
   const linked = table.columns
     .map((column) => ({ column, tokens: names(column).map(tokenize).find((t) => t.length >= 2 && t[t.length - 1] === "id" && SUBJECT_WORDS.has(t[t.length - 2]!)) }))
     .filter((c) => c.tokens !== undefined)
     .sort((a, b) => a.tokens!.length - b.tokens!.length);
-  if (linked[0]) return linked[0].column;
-  for (const ref of table.references ?? []) {
-    if (ref.columns.length === 1 && people.has(ref.table)) {
-      const column = table.columns.find((c) => c.name === ref.columns[0]);
-      if (column) return column;
-    }
+  const otherNames = new Set(others.flatMap(names));
+  const referenced = (table.references ?? [])
+    .filter((ref) => ref.columns.length === 1 && otherNames.has(ref.table))
+    .map((ref) => table.columns.find((c) => c.name === ref.columns[0]))
+    .find((c) => c !== undefined);
+  if (isPeopleTable(table)) {
+    // A link to another people table that exists here wins over the table's own id.
+    const toOther = referenced ?? linked.find((l) => otherWords.has(l.tokens![l.tokens!.length - 2]!))?.column;
+    if (toOther) return toOther;
+    const own = table.columns.find((c) => names(c).some((n) => ID_COLUMNS.has(n)));
+    if (own) return own;
   }
-  return undefined;
+  if (linked[0]) return linked[0].column;
+  return referenced;
 }
 
 /**
@@ -95,7 +116,7 @@ function eraseFor(column: SchemaColumn, guess: PersonalGuess): { erase?: InitEra
 /** Read a schema the way `dpdp-kit init` does: which tables hold personal data, whose it is, and how to erase it. */
 export function planInit(schema: Schema): InitPlan {
   const tables = schema.tables.filter((t) => !t.name.startsWith(OWN_TABLE_PREFIX));
-  const people = new Set(tables.filter(isPeopleTable).flatMap(names));
+  const people = tables.filter(isPeopleTable);
   const plan: InitPlan = { tables: [], notPersonal: [] };
   // The people themselves first (users), then what refers to them.
   for (const table of [...tables.filter(isPeopleTable), ...tables.filter((t) => !isPeopleTable(t))]) {
@@ -217,8 +238,12 @@ function detectSchema(cwd: string): string | undefined {
   if (fromPrisma) return fromPrisma;
   const drizzleConfig = readdirSync(cwd).find((f) => /^drizzle\.config\.(ts|mts|cts|js|mjs|cjs|json)$/.test(f));
   if (drizzleConfig) {
-    const schema = /["']?schema["']?\s*:\s*\[?\s*["'`]([^"'`]+)["'`]/.exec(readFileSync(resolve(cwd, drizzleConfig), "utf8"))?.[1];
-    if (schema && !schema.includes("*") && existsSync(resolve(cwd, schema))) return schema.replace(/^\.\//, "");
+    // `migrations: { schema: "drizzle" }` names a database schema, not the schema files.
+    const text = readFileSync(resolve(cwd, drizzleConfig), "utf8").replace(/\bmigrations\s*:\s*\{[^}]*\}/g, "");
+    const value = /(?:^|[\s,{])["']?schema["']?\s*:\s*(\[[^\]]*\]|["'`][^"'`]+["'`])/.exec(text)?.[1];
+    const paths = value ? [...value.matchAll(/["'`]([^"'`]+)["'`]/g)].map((m) => m[1]!) : [];
+    // Several files or a glob: init reads one file or folder, so ask for --schema.
+    if (paths.length === 1 && !paths[0]!.includes("*") && existsSync(resolve(cwd, paths[0]!))) return paths[0]!.replace(/^\.\//, "");
   }
   return at("src/db/schema.ts") ?? at("src/models.ts");
 }
@@ -245,8 +270,10 @@ export async function runInit(argv: readonly string[], cwd: string, log: (line: 
   const stdout = argv.includes("--stdout");
   const outFlag = flagValue(argv, "--out");
   const out = resolve(cwd, outFlag ?? "dpdp.config.ts");
+  // Writing to one of the default names would leave two configs, and the audit reads the first.
+  const defaultName = !outFlag || CONFIG_FILES.includes(relative(cwd, out));
   if (!stdout && !argv.includes("--force")) {
-    const existing = existsSync(out) ? out : outFlag ? undefined : findConfig(cwd);
+    const existing = existsSync(out) ? out : defaultName ? findConfig(cwd) : undefined;
     if (existing) {
       log(`${relative(cwd, existing)} already exists. Pass --force to overwrite it, or --stdout to print the new config instead.`);
       return 1;
@@ -278,7 +305,8 @@ export async function runInit(argv: readonly string[], cwd: string, log: (line: 
     `Wrote ${relative(cwd, out)} from ${schemaPath}: ${fields.length} field(s) in ${plan.tables.filter((t) => t.subject).length} table(s), ${fields.filter((f) => f.todo).length} to check.`,
   ];
   if (unlinked.length > 0) lines.push(`No subject column found for ${unlinked.join(", ")}: see the TODOs.`);
-  const auditCommand = `npx dpdp-kit audit${outFlag && !CONFIG_FILES.includes(outFlag) ? ` --config ${outFlag}` : ""} --schema ${schemaPath}`;
+  const picked = findConfig(cwd);
+  const auditCommand = `npx dpdp-kit audit${picked !== out ? ` --config ${relative(cwd, out)}` : ""} --schema ${schemaPath}`;
   lines.push(`Next: read the TODOs, then run ${auditCommand}`);
   log(lines.join("\n"));
   return 0;

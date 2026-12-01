@@ -21,7 +21,7 @@ Usage:
 
 Options:
   --config <file>   Config file (default: dpdp.config.ts / .mts / .js / .mjs)
-  --schema <file>   Drizzle schema file (Postgres, MySQL or SQLite), e.g. src/db/schema.ts,
+  --schema <file>   Drizzle schema file (Postgres, MySQL or SQLite), e.g. src/db/schema.ts (or a folder of them),
                     or Prisma schema, e.g. prisma/schema.prisma (or a folder of .prisma files)
                     or a file that exports Mongoose models, e.g. src/models.ts
   --strict          Fail on warnings too

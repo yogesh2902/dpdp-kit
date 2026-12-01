@@ -67,9 +67,22 @@ export function formatGithubAnnotations(
     .join("\n");
 }
 
-/** Load a schema module and read its tables: Mongoose models it exports, or else Drizzle tables. */
+/** Schema files in a folder, as drizzle-kit reads them: every module except declarations and tests. */
+function moduleFiles(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, encoding: "utf8" })
+    .filter((f) => /\.(ts|mts|cts|js|mjs|cjs)$/.test(f) && !/\.d\.[mc]?ts$/.test(f) && !/(^|[\\/])node_modules[\\/]/.test(f) && !/\.(test|spec)\./.test(f))
+    .sort()
+    .map((f) => join(dir, f));
+}
+
+/**
+ * Load a schema module, or every module in a folder, and read its tables: Mongoose models it
+ * exports, or else Drizzle tables.
+ */
 export async function loadDrizzleSchema(file: string): Promise<Schema> {
-  const mod = await loadModule(file);
+  const mod = statSync(file).isDirectory()
+    ? Object.assign({}, ...(await Promise.all(moduleFiles(file).map(loadModule))))
+    : await loadModule(file);
   const { mongooseSchema } = await import("./mongodb.js");
   const mongoose = mongooseSchema(mod);
   if (mongoose.tables.length > 0) return mongoose;
@@ -81,7 +94,7 @@ export async function loadDrizzleSchema(file: string): Promise<Schema> {
   }
   const schema = drizzleSchema(mod);
   if (schema.tables.length === 0) {
-    throw new Error(`${file} exports no Drizzle tables or Mongoose models. Point --schema at the file that defines them.`);
+    throw new Error(`${file} exports no Drizzle tables or Mongoose models. Point --schema at the file or folder that defines them.`);
   }
   return schema;
 }

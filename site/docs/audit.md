@@ -12,7 +12,9 @@ npx dpdp-kit init                                  # finds the schema itself
 npx dpdp-kit init --schema prisma/schema.prisma    # or say where it is
 ```
 
-Without `--schema` it looks, in order, for `prisma/schema.prisma` or a `prisma/schema/` folder, the `schema` in `drizzle.config.*`, `src/db/schema.ts` and `src/models.ts`.
+Without `--schema` it looks, in order, for `prisma/schema.prisma` or a `prisma/schema/` folder, the `schema` in `drizzle.config.*` (one file or folder; with several, pass `--schema`), `src/db/schema.ts` and `src/models.ts`.
+
+A table's own `id` is whose row it is for tables named for people (`users`, `customers`). A table that links to another people table uses the link instead: `project_members.user_id`, or `customers.user_id` when there's a `users` table.
 
 The draft maps every column whose name looks personal, the same way the [drift check](#catch-schema-drift) recognises them:
 
@@ -50,7 +52,7 @@ The config is found automatically (`dpdp.config.ts` and similar), or pass `--con
 A data map is only useful while it matches the database. Point the audit at your Drizzle schema (Postgres, MySQL or SQLite), your Prisma schema or your Mongoose models:
 
 ```bash
-npx dpdp-kit audit --schema src/db/schema.ts
+npx dpdp-kit audit --schema src/db/schema.ts       # or a folder of Drizzle schema files
 npx dpdp-kit audit --schema prisma/schema.prisma   # or a folder of .prisma files
 npx dpdp-kit audit --schema src/models.ts          # a file that exports Mongoose models
 ```
