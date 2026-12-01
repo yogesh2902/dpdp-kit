@@ -398,7 +398,7 @@ async function route<P extends string>(dpdp: Dpdp<P>, req: HttpRequest, options:
     await dpdp.rights.revokeNominee(subjectId, parts[1]!);
     return ok({ revoked: true });
   }
-  if (parts[0] === "age" || parts[0] === "wards") return children(dpdp, subjectId, parts, method, body, meta);
+  if (parts[0] === "age" || parts[0] === "wards") return children(dpdp, subjectId, parts, method, body, meta, options.onError);
   return fail(404, "not-found");
 }
 
@@ -417,6 +417,7 @@ async function children<P extends string>(
   method: string,
   body: Record<string, unknown>,
   meta: { channel: string; evidence?: Record<string, string> },
+  onError?: (err: unknown) => void,
 ): Promise<HttpResponse> {
   if (!dpdp.config.children) return fail(404, "not-found");
   const is = (m: string, ...pattern: string[]) =>
@@ -459,6 +460,8 @@ async function children<P extends string>(
   }
   if (is("GET", "wards")) {
     const list = await dpdp.guardians.wards(subjectId);
+    // A guardian looking after their wards is the wards approaching you too (Rule 8(1), Section 2(j)).
+    for (const s of list) await dpdp.activity.touch(s.subjectId).catch((err: unknown) => (onError ?? console.error)(err));
     return ok({ wards: await Promise.all(list.map(ward)) } satisfies WardsResponse<P>);
   }
   const id = parts[1]!;

@@ -10,6 +10,7 @@ import {
   type DpdpEvents,
   formatEvidence,
   guardianOf,
+  handle,
   memoryStore,
   type SubjectStore,
   type VerifyGuardianInput,
@@ -436,6 +437,30 @@ describe("children's data", () => {
     expect(text).toContain("adult 2 (of which self-declared 1)");
     expect(text).toContain("Section 9(2)");
     expect(text).toContain("doesn't show they are the child's parent");
+  });
+});
+
+describe("children with inactivity erasure: the guardian", () => {
+  const both = defineConfig({ ...config, inactivity: { class: "e-commerce", keep: ["account"] } });
+  it("is the one warned, and checking them or listing wards counts as the ward approaching you", async () => {
+    let t = Date.parse("2026-12-01T00:00:00.000Z");
+    const store = memoryStore();
+    const verifyGuardian = () => ({ ok: true as const, method: "virtual-token" as const });
+    const dpdp = createDpdp({ config: both, store, now: () => new Date(t), verifyGuardian });
+    await dpdp.guardians.setAge("kid", { status: "child", adultOn: "2040-01-01", basis: "document" });
+    await dpdp.guardians.link("kid", "mum", { kind: "parent" });
+    await dpdp.guardians.verify("kid", {});
+    expect((await store.getSubject("kid"))?.lastActiveAt).toBe("2026-12-01T00:00:00.000Z");
+
+    t = Date.parse("2030-05-05T18:30:00.000Z");
+    const [due] = await dpdp.inactivity.pending();
+    expect(due).toMatchObject({ subjectId: "kid", sendTo: "mum" });
+
+    t += 60 * 60 * 1000;
+    const res = await handle(dpdp, { method: "GET", path: "/wards", subjectId: "mum" });
+    expect(res.status).toBe(200);
+    expect((await store.getSubject("kid"))?.lastActiveAt).toBe(new Date(t).toISOString());
+    expect(await dpdp.inactivity.pending()).toEqual([]);
   });
 });
 

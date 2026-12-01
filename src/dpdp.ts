@@ -53,6 +53,7 @@ import {
   type InactivityReport,
   type InactivityStatus,
   type InactivityWarning,
+  INACTIVITY_REASON_KEY,
   inactivityRuntime,
 } from "./inactivity.js";
 import { isStatsStore } from "./stats.js";
@@ -570,7 +571,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
   checkInactivityStore(config, store);
 
   if (config.children && !isSubjectStore(store)) {
-    throw new DpdpError("store-unsupported", "config.children needs a store that keeps dpdp_subjects: any built-in store (run MIGRATE_0_6_DDL on tables from 0.6), or your own SubjectStore");
+    throw new DpdpError("store-unsupported", "config.children needs a store that keeps dpdp_subjects: any built-in store (create the dpdp_subjects table on tables from 0.6: see Storage, upgrading from 0.6.x), or your own SubjectStore");
   }
 
   const purposes = config.purposes as Record<string, DpdpConfig["purposes"][string]>;
@@ -620,6 +621,8 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
     action: ConsentAction,
     list: readonly string[],
     meta: ConsentMeta = {},
+    /** dpdp-kit's own evidence keys, for events it records itself (an inactivity withdrawal). */
+    system?: Readonly<Record<string, string>>,
   ): Promise<ConsentEvent> {
     checkSubject(subjectId);
     checkConsentPurposes(list, action);
@@ -635,6 +638,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
       if (!config.children) throw new DpdpError("invalid-input", "Consent from a guardian needs config.children");
       evidence = { ...evidence, ...(await guardians.evidenceFor(subjectId, meta.guardian)) };
     }
+    if (system) evidence = { ...evidence, ...system };
     const unique = [...new Set(list)];
 
     for (let attempt = 1; ; attempt++) {
@@ -733,7 +737,26 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
   }
 
   // Inactivity erasure (Rule 8(1)–(2)). The subject table is touched only when config.inactivity is set.
-  const inactive = inactivityRuntime({ config, store, now, maxRetries, schedule, emit: (event, payload) => emit(event, payload as DpdpEvents[typeof event]) });
+  /**
+   * Rule 8(1): once inactivity erasure is scheduled, the consents it ends stop counting. Recorded as
+   * a withdrawal by dpdp-kit (`dpdp:reason`), so the chain shows why. Purposes no longer granted are
+   * skipped, so running it again records nothing.
+   */
+  const endConsents = async (subjectId: string, ended: readonly string[]): Promise<ConsentEvent | undefined> => {
+    const granted = grantedPurposes(await store.events(subjectId));
+    const list = ended.filter((p) => granted.has(p));
+    if (list.length === 0) return undefined;
+    return append(subjectId, "withdraw", list, { channel: "dpdp-kit" }, { [INACTIVITY_REASON_KEY]: "inactivity" });
+  };
+  const inactive = inactivityRuntime({
+    config,
+    store,
+    now,
+    maxRetries,
+    schedule,
+    endConsents,
+    emit: (event, payload) => emit(event, payload as DpdpEvents[typeof event]),
+  });
   /** Activity the person started themselves: consent changes and rights requests. Never blocks the action. */
   const onActivityError = options.onActivityError ?? ((err: unknown, subjectId: string) => console.error(`dpdp-kit: couldn't record activity for ${subjectId}`, err));
   const touchOne = (subjectId: string) =>
@@ -992,7 +1015,6 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
     consent: {
       async grant(subjectId, list, meta) {
         checkSubject(subjectId);
-        await touch(subjectId, meta?.guardian);
         let withNotice = meta;
         if (config.notice && meta?.noticeVersion === undefined) {
           // Record which notice the person saw, and keep it as proof (Section 6(10)).
@@ -1003,14 +1025,16 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
           withNotice = { ...meta, noticeVersion: notice.version, language: notice.language };
         }
         const event = await append(subjectId, "grant", list, withNotice);
+        // Activity counts once the action is accepted: a refused grant isn't approaching you.
+        await touch(subjectId, meta?.guardian);
         emit("consent.granted", { event });
         return event;
       },
 
       async withdraw(subjectId, list, meta) {
         checkSubject(subjectId);
-        await touch(subjectId, meta?.guardian);
         const event = await append(subjectId, "withdraw", list, meta);
+        await touch(subjectId, meta?.guardian);
         const erasure = planErasure(config, {
           subjectId,
           reason: "withdrawal",
@@ -1024,9 +1048,9 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
 
       async object(subjectId, list, meta) {
         checkSubject(subjectId);
-        await touch(subjectId, meta?.guardian);
         const before = objectedPurposes(await store.events(subjectId));
         const event = await append(subjectId, "object", list, meta);
+        await touch(subjectId, meta?.guardian);
         // Erasure only for purposes newly objected to: repeating an objection schedules nothing twice.
         const ended = event.purposes.filter((p) => !before.has(p));
         const erasure = planErasure(config, {
@@ -1045,8 +1069,8 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
         if (config.children && meta?.guardian === undefined && (await wardOf(subjectId))) {
           throw new DpdpError("guardian-required", `${subjectId} needs a guardian: their verified guardian lifts objections for them`);
         }
-        await touch(subjectId, meta?.guardian);
         const event = await append(subjectId, "lift-objection", list, meta);
+        await touch(subjectId, meta?.guardian);
         const lifted = new Set(event.purposes);
         const cancelled: ErasureTask[] = [];
         let tasks: ErasureTask[] = [];
@@ -1132,7 +1156,11 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
     guardians: {
       setAge: (subjectId, input) => guardians.setAge(subjectId, input),
       link: (wardId, guardianId, input) => guardians.link(wardId, guardianId, input),
-      verify: (wardId, details, opts) => guardians.verify(wardId, details, opts),
+      verify: async (wardId, details, opts) => {
+        const status = await guardians.verify(wardId, details, opts);
+        await touch(wardId, status.guardian?.id);
+        return status;
+      },
       status: (subjectId) => guardians.status(subjectId),
       wards: (guardianId) => guardians.wards(guardianId),
     },
@@ -1148,7 +1176,10 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
       async deleteAccount(subjectId) {
         checkSubject(subjectId);
         const plan = accountPlan(subjectId, "account-deletion", []);
-        return { plan, tasks: await schedule(plan) };
+        const tasks = await schedule(plan);
+        // Their age status, guardian link and activity go too: no warnings, no ward listing.
+        if ((config.children || config.inactivity) && isSubjectStore(store)) await store.deleteSubject(subjectId);
+        return { plan, tasks };
       },
     },
 

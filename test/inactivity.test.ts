@@ -193,6 +193,45 @@ describe.each(backends)("inactivity erasure on $name", (backend) => {
     expect(rows("users").find((r) => r.id === "u2")).toMatchObject({ interests: "cricket" });
   });
 
+  it("ends the consents whose data it erases, once, and keeps the chain valid", async () => {
+    const { dpdp, set, advance, events, flush } = setup(backend);
+    await dpdp.consent.grant("u1", ["marketing_sms", "order_updates"]);
+    set(WARN_AT);
+    expect(await dpdp.inactivity.markWarned(["u1"], { channel: "email" })).toBe(1);
+    set(PERIOD_END);
+    advance(HOUR);
+    expect((await dpdp.daily()).inactivity).toMatchObject({ scheduled: 1 });
+    expect(await dpdp.consent.active("u1")).toEqual([]);
+    expect(await dpdp.consent.check("u1", "marketing_sms")).toEqual({ allowed: false, reason: "not-granted" });
+    const history = await dpdp.consent.history("u1");
+    expect(history.map((e) => [e.action, e.channel, e.evidence?.["dpdp:reason"]])).toEqual([
+      ["grant", undefined, undefined],
+      ["withdraw", "dpdp-kit", "inactivity"],
+    ]);
+    expect(history[1]!.purposes.sort()).toEqual(["marketing_sms", "order_updates"]);
+    expect(await dpdp.consent.verify("u1")).toEqual({ ok: true, events: 2 });
+    await flush();
+    expect((events.find((e) => e.name === "inactivity.scheduled")!.payload as DpdpEvents["inactivity.scheduled"]).withdrawn?.action).toBe("withdraw");
+    // The kept purpose (a legitimate use here) still applies; nothing is withdrawn twice.
+    expect(await dpdp.consent.has("u1", "account")).toBe(true);
+    advance(DAY);
+    await dpdp.daily();
+    expect((await dpdp.consent.history("u1")).length).toBe(2);
+  });
+
+  it("forgets a deleted account: no warning, no ward listing, nothing scheduled", async () => {
+    const { dpdp, store, set, advance } = setup(backend);
+    await dpdp.activity.touch("u2");
+    await dpdp.erasure.deleteAccount("u2");
+    expect(await store.getSubject("u2")).toBeUndefined();
+    set(WARN_AT);
+    expect(await dpdp.inactivity.pending()).toEqual([]);
+    set(PERIOD_END);
+    advance(DAY);
+    expect((await dpdp.daily()).inactivity).toEqual({ warningsDue: 0, scheduled: 0 });
+    expect((await dpdp.retention.tasks({ subjectId: "u2" })).some((t) => t.reason === "inactivity")).toBe(false);
+  });
+
   it("stops when the person comes back: after the warning, or after erasure was scheduled", async () => {
     const { dpdp, events, set, advance, flush } = setup(backend);
     expect(
@@ -376,6 +415,14 @@ describe("activity", () => {
     const dpdp = createDpdp({ config, store, now: () => new Date(WARN_AT) });
     await dpdp.activity.import(Array.from({ length: 1500 }, (_, i) => ({ subjectId: `p${String(i).padStart(4, "0")}`, lastActiveAt: "2027-01-01T00:00:00Z" })));
     expect((await dpdp.evidence()).inactivity).toMatchObject({ warningsPending: 1000 });
+  });
+
+  it("isn't recorded for an action that was refused", async () => {
+    const { dpdp, store } = setup(backends[0]!);
+    await expect(dpdp.consent.grant("stranger", ["nonsense" as "account"])).rejects.toMatchObject({ code: "unknown-purpose" });
+    await expect(dpdp.consent.withdraw("u9", ["nonsense" as "account"])).rejects.toMatchObject({ code: "unknown-purpose" });
+    expect(await store.getSubject("stranger")).toBeUndefined();
+    expect(await store.getSubject("u9")).toBeUndefined();
   });
 
   it("is recorded by the person's own actions, never by guards, the access log or staff reads", async () => {

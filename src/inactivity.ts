@@ -9,11 +9,13 @@
 // unless they log in, get in touch or exercise their rights.
 //
 // The timing below is pure; `inactivityRuntime` connects it to the store for `createDpdp`.
+import { currentGuardian, needsGuardian } from "./children.js";
 import type { DpdpConfig, InactivityConfig } from "./config.js";
 import { type Duration, durationMs } from "./duration.js";
 import { type ErasurePlan, planErasure } from "./erasure.js";
 import { DpdpError } from "./errors.js";
 import type { ErasureTask } from "./records.js";
+import type { ConsentEvent } from "./store.js";
 import type { TaskOptions } from "./retention.js";
 import { type ConsentStore, type DpdpStore, isDpdpStore } from "./store.js";
 import { byActivity, type InactiveCursor, isSubjectStore, type Subject, type SubjectStore, type SubjectWrite, warnedSinceActive } from "./subjects.js";
@@ -169,9 +171,17 @@ export function warningNotice(config: DpdpConfig<string>, input: { lastActiveAt:
   return { text, eraseOn: input.eraseOn, kept, contact, missing: contact ? [] : ["contact"] };
 }
 
+/** The evidence key on the withdrawal dpdp-kit records when inactivity erasure is scheduled. */
+export const INACTIVITY_REASON_KEY = "dpdp:reason";
+
 /** One person whose warning is due, from `dpdp.inactivity.pending()`. */
 export interface InactivityWarning {
   subjectId: string;
+  /**
+   * Send the warning to this person instead: the verified guardian of a child or of a person with
+   * disability, who acts for them (Section 2(j)). Absent when the person decides for themselves.
+   */
+  sendTo?: string;
   lastActiveAt: string;
   /** Erasure on or after this, if you warn them now. */
   eraseOn: string;
@@ -205,7 +215,7 @@ export interface InactivityEvidence {
 }
 
 export interface InactivityEvents {
-  "inactivity.scheduled": { subjectId: string; warnedAt: string; plan: ErasurePlan; tasks: ErasureTask[] };
+  "inactivity.scheduled": { subjectId: string; warnedAt: string; plan: ErasurePlan; tasks: ErasureTask[]; withdrawn?: ConsentEvent };
   "inactivity.cancelled": { subjectId: string; cancelled: ErasureTask[] };
 }
 
@@ -221,6 +231,8 @@ interface Context {
   now: () => Date;
   maxRetries: number;
   schedule: (plan: ErasurePlan, options: TaskOptions) => Promise<ErasureTask[]>;
+  /** Record that the consents to these purposes ended (Rule 8(1)); nothing if none is still granted. */
+  endConsents: (subjectId: string, purposes: readonly string[]) => Promise<ConsentEvent | undefined>;
   emit: <E extends keyof InactivityEvents>(event: E, payload: InactivityEvents[E]) => void;
 }
 
@@ -342,7 +354,10 @@ export function inactivityRuntime(ctx: Context) {
       throw err;
     }
     await change(s.subjectId, (cur) => (isScheduled(cur) ? withRecorded(cur, { ...recorded(cur), tasks: scheduled.length }) : undefined));
-    ctx.emit("inactivity.scheduled", { subjectId: s.subjectId, warnedAt, plan, tasks: scheduled });
+    // The consents whose data is erased end too, so nothing keeps using what's kept (a phone number
+    // kept for sign-in, say) for them. A person who comes back consents again.
+    const withdrawn = await ctx.endConsents(s.subjectId, plan.ended);
+    ctx.emit("inactivity.scheduled", { subjectId: s.subjectId, warnedAt, plan, tasks: scheduled, ...(withdrawn ? { withdrawn } : {}) });
     // A touch between reading the row and claiming it wouldn't have seen the claim: check again.
     const after = await subjects().getSubject(s.subjectId);
     if (after && !sameTime(after.lastActiveAt, s.lastActiveAt)) await cancel(after);
@@ -418,7 +433,14 @@ export function inactivityRuntime(ctx: Context) {
           const status = inactivityStatus(cfg!, s, now);
           if (status?.state !== "warning-due") continue;
           const eraseOn = iso(Math.max(Date.parse(status.periodEnd), now.getTime() + MIN_WARNING_MS));
-          out.push({ subjectId: s.subjectId, lastActiveAt: status.lastActiveAt, eraseOn, notice: warningNotice(config, { lastActiveAt: status.lastActiveAt, eraseOn }) });
+          const guardian = needsGuardian(s, iso(now.getTime()).slice(0, 10)) ? currentGuardian(s) : undefined;
+          out.push({
+            subjectId: s.subjectId,
+            ...(guardian ? { sendTo: guardian } : {}),
+            lastActiveAt: status.lastActiveAt,
+            eraseOn,
+            notice: warningNotice(config, { lastActiveAt: status.lastActiveAt, eraseOn }),
+          });
         }
         return out;
       },
@@ -506,7 +528,7 @@ export function checkInactivityStore(config: DpdpConfig<string>, store: object):
   if (config.inactivity && !isSubjectStore(store)) {
     throw new DpdpError(
       "store-unsupported",
-      "config.inactivity needs a store with the dpdp_subjects table: any built-in store (run MIGRATE_0_6_DDL on tables from 0.6), or your own SubjectStore",
+      "config.inactivity needs a store with the dpdp_subjects table: any built-in store (create the dpdp_subjects table on tables from 0.6: see Storage, upgrading from 0.6.x), or your own SubjectStore",
     );
   }
 }

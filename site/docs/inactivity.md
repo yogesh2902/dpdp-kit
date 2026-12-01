@@ -52,9 +52,10 @@ It writes at most once an hour per person from each process, so it's cheap to ca
 
 dpdp-kit also records activity for you, but only for actions the person starts:
 
-- granting or withdrawing consent, objecting, or lifting an objection
+- granting or withdrawing consent, objecting, or lifting an objection, once it is accepted (a refused one doesn't count)
 - opening a rights request
 - any signed-in route of the [HTTP API](../http/)
+- for a child or a person with a lawful guardian, their [guardian](../children/) acting for them: consenting, being checked, or listing their wards (`GET /wards`)
 
 Guards, the access log and staff routes never count: your support team reading an account isn't the person coming back.
 
@@ -95,6 +96,8 @@ Each item has the person, their last activity, the date their data may be erased
 //   notice: { text: "We haven't seen you at Acme since 1 December 2026. …", kept: [...], missing: [] } }
 ```
 
+For a child or a person with disability who has a lawful guardian, the item has `sendTo`: the verified guardian, who acts for them (Section 2(j)). Send the warning to that person instead.
+
 The notice comes in English: translate it into each person's language before sending. Set `fiduciary.dpo` so it says who to contact; `missing` lists `"contact"` until you do.
 
 `markWarned()` records only warnings that are due. One sent early, or for someone who has been back since, isn't recorded, and the person stays in `pending()`. A warning sent late moves erasure to 48 hours after it.
@@ -108,6 +111,7 @@ The notice comes in English: translate it into each person's language before sen
 - due at once: the year of `minimumRetention` (Rule 8(3)) counts from the last activity, which was years ago
 - legal holds still apply, as for any erasure
 - processors are told to stop and erase, through their [hooks](../erasure/#processor-hooks)
+- the consents to those purposes end: dpdp-kit records a withdrawal (channel `"dpdp-kit"`, evidence `dpdp:reason: "inactivity"`), so nothing keeps using a kept phone number for marketing, say. A person who comes back consents again
 
 **Never without a recorded warning.** Someone whose period has ended but who was never warned stays in `pending()`, and the evidence report shows the warning as overdue.
 
@@ -118,6 +122,8 @@ The notice comes in English: translate it into each person's language before sen
 | Erasure is due | When the period ends, or 48 hours after the warning if that's later |
 
 If the person comes back after the warning, the warning no longer counts and their clock starts again. If they come back after erasure was scheduled, the tasks that haven't run are cancelled and the `inactivity.cancelled` [event](../events/) fires. The retention runner checks again before it erases, so a cancellation that failed halfway still stops it. Data already erased stays erased.
+
+Deleting an account (`erasure.deleteAccount()`) removes the person's row in `dpdp_subjects`, so they are never warned or scheduled for inactivity afterwards.
 
 Check one person:
 
