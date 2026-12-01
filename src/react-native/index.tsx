@@ -679,7 +679,7 @@ export function AgeQuestion({ askBirthDate = true, onDone, ...look }: AgeQuestio
       ) : step === "birth" || step === "invalid" ? (
         <View style={{ gap: 6 }}>
           <Text style={s.label}>{l.ageBirthDate}</Text>
-          <TextInput style={s.input} value={birth} onChangeText={setBirth} placeholder="YYYY-MM-DD" keyboardType="numbers-and-punctuation" accessibilityLabel={l.ageBirthDate} accessibilityHint={l.ageBirthDateHint} />
+          <TextInput autoFocus style={s.input} value={birth} onChangeText={setBirth} placeholder="YYYY-MM-DD" keyboardType="numbers-and-punctuation" accessibilityLabel={l.ageBirthDate} accessibilityHint={l.ageBirthDateHint} />
           <Text style={s.small}>{l.ageBirthDateHint}</Text>
           {step === "invalid" ? <Live text={l.ageBirthDateInvalid} error s={s} /> : null}
           <Button label={l.continue} onPress={under} s={s} />

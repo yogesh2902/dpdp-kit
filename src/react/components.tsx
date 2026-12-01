@@ -1,6 +1,6 @@
 // Ready-made, unstyled screens built on the hooks: semantic HTML with stable `dpdp-*` class names
 // and `data-state` attributes. Import "dpdp-kit/react/styles.css" for the default look.
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { NoticeLanguage } from "../languages.js";
 import type { NoticeKind } from "../notice.js";
 import type { RequestType } from "../records.js";
@@ -183,7 +183,7 @@ export function ConsentNotice<P extends string = string>({ language: initial = "
               <p key={i}><Linkified text={line} /></p>
             ))}
           </div>
-          {ward && ward.refused.length > 0 && <p className="dpdp-section-intro">{l.refusedForChildren}</p>}
+          {ward && ward.refused.length > 0 && <p className="dpdp-notice-footer">{l.refusedForChildren}</p>}
           {(state === "failed" || state === "guardian") && <p className="dpdp-error" role="alert">{state === "guardian" ? l.guardianRequired : l.notSaved}</p>}
           <div className="dpdp-actions">
             {kind === "consent" ? (
@@ -614,6 +614,8 @@ export function AgeQuestion({ askBirthDate = true, onDone, labels, className }: 
             required
             aria-invalid={step === "invalid"}
             aria-describedby={`${id}-hint${step === "invalid" ? ` ${id}-error` : ""}`}
+            // It replaces the button that had focus, so focus moves here rather than to the page.
+            autoFocus
             onChange={(e) => setBirth(e.target.value)}
           />
           <p id={`${id}-hint`} className="dpdp-section-intro">{l.ageBirthDateHint}</p>
@@ -677,14 +679,19 @@ export function GuardianConsent<P extends string = string>({ ward: wardId, wardN
   const l = { ...DEFAULT_LABELS, ...labels };
   const wards = useWards<P>();
   const ward = wards.wards.find((w) => w.subjectId === wardId);
-  const [check, setCheck] = useState<"idle" | "busy" | "failed">("idle");
+  const [check, setCheck] = useState<"idle" | "busy" | "failed" | "done">("idle");
   const id = useId();
+  const confirmed = useRef<HTMLParagraphElement>(null);
+  // The form that had focus goes once the check succeeds: move focus to the confirmation instead.
+  useEffect(() => {
+    if (check === "done" && ward?.verified) confirmed.current?.focus();
+  }, [check, ward?.verified]);
 
   const verify = async (details: Record<string, unknown>) => {
     setCheck("busy");
     try {
       await wards.verify(wardId, details);
-      setCheck("idle");
+      setCheck("done");
     } catch (err) {
       setCheck("failed");
       throw err;
@@ -705,7 +712,7 @@ export function GuardianConsent<P extends string = string>({ ward: wardId, wardN
       )}
       {ward?.verified && (
         <>
-          <p className="dpdp-live" role="status">{l.guardianCheckDone}</p>
+          <p ref={confirmed} tabIndex={-1} className="dpdp-live" role="status">{l.guardianCheckDone}</p>
           <ConsentNotice<P> key={ward.consents.join(",")} ward={ward} {...(language ? { language } : {})} {...(onDone ? { onDone } : {})} labels={l} />
         </>
       )}

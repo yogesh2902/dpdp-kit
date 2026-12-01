@@ -67,6 +67,7 @@ describe("<AgeQuestion>", () => {
     const { container } = render(<AgeQuestion />, { wrapper });
     await userEvent.click(screen.getByRole("button", { name: "No, I'm under 18" }));
     const birth = screen.getByLabelText("Your date of birth");
+    expect(document.activeElement).toBe(birth); // focus follows the button that went away
     await noViolations(container);
     await userEvent.type(birth, "2012-02-29");
     await userEvent.click(screen.getByRole("button", { name: "Continue" }));
@@ -114,7 +115,8 @@ describe("<GuardianConsent>", () => {
     await userEvent.click(screen.getByRole("button", { name: "Try a bad token" }));
     expect((await screen.findByRole("alert")).textContent).toBe("We couldn't confirm your details. Please check them and try again.");
     await userEvent.click(screen.getByRole("button", { name: "Verify with DigiLocker" }));
-    expect(await screen.findByText("Your details are confirmed.")).toBeTruthy();
+    const confirmed = await screen.findByText("Your details are confirmed.");
+    await waitFor(() => expect(document.activeElement).toBe(confirmed));
 
     const offers = await screen.findByRole("switch", { name: "Offers by SMS" });
     expect(screen.queryByRole("switch", { name: "App analytics" })).toBeNull();
