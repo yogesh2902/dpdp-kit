@@ -66,7 +66,7 @@ import {
   type RightsRequest,
   type TaskFilter,
 } from "./records.js";
-import { type ProcessorHooks, type RunReport, runDueTasks, tasksFromPlan } from "./retention.js";
+import { type ProcessorHooks, type RunReport, runDueTasks, type TaskOptions, tasksFromPlan } from "./retention.js";
 import { type AccessSummary, type Acknowledgement, acknowledgement, buildAccessSummary, dueAt, type RightsInfo, rightsInfo } from "./rights.js";
 import {
   type ConsentAction,
@@ -189,6 +189,12 @@ export interface DpdpOptions<P extends string> {
    * fired them. Default: `console.error`.
    */
   onListenerError?: (error: unknown, event: DpdpEventName) => void;
+  /**
+   * Called when recording activity for inactivity erasure fails during another action (a consent
+   * change, a rights request). The action still goes ahead: a withdrawal must never be blocked.
+   * Default: `console.error`. A direct `activity.touch()` throws instead.
+   */
+  onActivityError?: (error: unknown, subjectId: string) => void;
 }
 
 export interface Dpdp<P extends string> {
@@ -397,8 +403,11 @@ export interface Dpdp<P extends string> {
      * hour per person from each process. Cancels erasure scheduled for inactivity that hasn't run.
      */
     touch(subjectId: string, at?: string | Date): Promise<void>;
-    /** Backfill from your own records, e.g. a last-login column. Never moves activity back. Returns the rows read. */
-    import(rows: Iterable<ActivityRow> | AsyncIterable<ActivityRow>): Promise<number>;
+    /**
+     * Backfill from your own records, e.g. a last-login column. Never moves activity back; rows with
+     * no time (people who never signed in) are skipped. Times in the future are refused.
+     */
+    import(rows: Iterable<ActivityRow> | AsyncIterable<ActivityRow>): Promise<{ imported: number; skipped: number }>;
   };
 
   /**
@@ -627,8 +636,8 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
     return options.data;
   }
 
-  async function schedule(plan: ErasurePlan): Promise<ErasureTask[]> {
-    const tasks = tasksFromPlan(config, plan, nowIso());
+  async function schedule(plan: ErasurePlan, taskOptions: TaskOptions = {}): Promise<ErasureTask[]> {
+    const tasks = tasksFromPlan(config, plan, nowIso(), taskOptions);
     if (tasks.length > 0) {
       await fullStore("Scheduling erasure").insertTasks(tasks);
       emit("erasure.scheduled", { plan, tasks });
@@ -638,8 +647,16 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
 
   // Inactivity erasure (Rule 8(1)–(2)). The subject table is touched only when config.inactivity is set.
   const inactive = inactivityRuntime({ config, store, now, maxRetries, schedule, emit: (event, payload) => emit(event, payload as DpdpEvents[typeof event]) });
-  /** Activity the person started themselves: consent changes and rights requests. */
-  const touch = (subjectId: string) => inactive.activity.touch(subjectId);
+  /** Activity the person started themselves: consent changes and rights requests. Never blocks the action. */
+  const onActivityError = options.onActivityError ?? ((err: unknown, subjectId: string) => console.error(`dpdp-kit: couldn't record activity for ${subjectId}`, err));
+  const touch = (subjectId: string) =>
+    inactive.activity.touch(subjectId).catch((err: unknown) => {
+      try {
+        onActivityError(err, subjectId);
+      } catch {
+        // the handler's own failure mustn't block the action either
+      }
+    });
 
   const listeners = new Map<DpdpEventName, Set<DpdpListener<any>>>();
   const onListenerError = options.onListenerError ?? ((err: unknown, event: DpdpEventName) => console.error(`dpdp-kit: a "${event}" listener failed`, err));
@@ -1006,7 +1023,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
         return accountPlan(subjectId, input.reason, []);
       },
 
-      schedule,
+      schedule: (plan) => schedule(plan),
 
       async deleteAccount(subjectId) {
         checkSubject(subjectId);
@@ -1018,6 +1035,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
     retention: {
       async run(input = {}) {
         const report = await runDueTasks({
+          ...(config.inactivity ? { veto: inactive.vetoTask } : {}),
           config,
           store: fullStore("The retention runner"),
           data: options.data,

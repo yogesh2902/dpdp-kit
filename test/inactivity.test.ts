@@ -173,18 +173,20 @@ describe.each(backends)("inactivity erasure on $name", (backend) => {
 
     const tasks = await dpdp.retention.tasks({ subjectId: "u1" });
     expect(tasks.every((t) => t.reason === "inactivity")).toBe(true);
+    // Due at once: minimumRetention's year counts from the last activity, years ago. Never whole rows.
     expect(tasks.filter((t) => t.table).map((t) => [t.table, t.kind, t.fields, t.dueAt]).sort()).toEqual([
-      ["events", "erase-fields", ["device"], "2031-05-14T19:30:00.000Z"], // never whole rows; minimumRetention still applies
+      ["events", "erase-fields", ["device"], "2030-05-14T19:30:00.000Z"],
       ["orders", "erase-fields", ["address"], "2038-05-12T19:30:00.000Z"], // the GST hold: 8 years
-      ["users", "erase-fields", ["interests"], "2031-05-14T19:30:00.000Z"],
+      ["users", "erase-fields", ["interests"], "2030-05-14T19:30:00.000Z"],
     ]);
     await flush();
     expect(events.map((e) => e.name)).toEqual(["inactivity.scheduled"]);
     expect((events[0]!.payload as DpdpEvents["inactivity.scheduled"]).warnedAt).toBe("2030-05-12T19:30:00.000Z");
 
-    // A year on, the retention runner erases them; kept and held fields are untouched.
-    advance(366 * DAY);
-    await dpdp.daily();
+    // The retention runner, in the last daily(), erased them; kept and held fields are untouched.
+    const ran = await dpdp.retention.tasks({ subjectId: "u1" });
+    expect(ran.filter((t) => t.table && t.table !== "orders").map((t) => t.status)).toEqual(["done", "done"]);
+    expect(ran.filter((t) => t.processor).every((t) => t.status === "manual")).toBe(true); // no hooks in this test
     expect(rows("users").find((r) => r.id === "u1")).toMatchObject({ phone: "98xxxxxx01", name: "Person u1", interests: null });
     expect(rows("analytics_events").find((r) => r.user_id === "u1")).toMatchObject({ device: null });
     expect(rows("orders").find((r) => r.user_id === "u1")).toMatchObject({ address: "12 MG Road" });
@@ -193,10 +195,13 @@ describe.each(backends)("inactivity erasure on $name", (backend) => {
 
   it("stops when the person comes back: after the warning, or after erasure was scheduled", async () => {
     const { dpdp, events, set, advance, flush } = setup(backend);
-    await dpdp.activity.import([
-      { subjectId: "u2", lastActiveAt: "2026-06-01T00:00:00.000Z" },
-      { subjectId: "u3", lastActiveAt: new Date("2026-06-01T00:00:00.000Z") },
-    ]);
+    expect(
+      await dpdp.activity.import([
+        { subjectId: "u2", lastActiveAt: "2026-06-01T00:00:00.000Z" },
+        { subjectId: "u3", lastActiveAt: new Date("2026-06-01T00:00:00.000Z") },
+        { subjectId: "u4", lastActiveAt: null }, // never signed in
+      ]),
+    ).toEqual({ imported: 2, skipped: 1 });
     set(WARN_AT);
     expect((await dpdp.inactivity.pending()).map((p) => p.subjectId)).toEqual(["u2", "u3"]);
     const [first] = await dpdp.inactivity.pending(1);
@@ -233,6 +238,7 @@ describe.each(backends)("inactivity erasure on $name", (backend) => {
 
   it("counts warnings in the evidence report, with a gap when one is overdue", async () => {
     const { dpdp, set } = setup(backend);
+    set("2030-05-10T00:00:00.000Z");
     await dpdp.activity.import([
       { subjectId: "u1", lastActiveAt: "2026-01-01T00:00:00.000Z" },
       { subjectId: "u2", lastActiveAt: "2026-01-01T00:00:00.000Z" },
@@ -266,6 +272,47 @@ describe.each(backends)("inactivity erasure on $name", (backend) => {
   });
 });
 
+describe.each(backends)("crash recovery on $name", (backend) => {
+  async function scheduled() {
+    const ctx = setup(backend);
+    await ctx.dpdp.activity.import([{ subjectId: "u1", lastActiveAt: "2026-06-01T00:00:00.000Z" }]);
+    ctx.set(WARN_AT);
+    await ctx.dpdp.inactivity.markWarned(["u1"]);
+    ctx.set(PERIOD_END);
+    return ctx;
+  }
+
+  it("the retention runner won't erase someone who came back, even if cancelling failed", async () => {
+    const { dpdp, store, rows, advance } = await scheduled();
+    expect((await dpdp.daily()).inactivity).toMatchObject({ scheduled: 1 });
+    const listTasks = vi.spyOn(store as unknown as { listTasks: () => Promise<unknown> }, "listTasks").mockRejectedValueOnce(new Error("connection lost"));
+    advance(HOUR);
+    await expect(dpdp.activity.touch("u1")).rejects.toThrow("connection lost");
+    listTasks.mockRestore();
+    expect((await dpdp.retention.tasks({ subjectId: "u1", status: "pending" })).length).toBeGreaterThan(0);
+
+    const report = await dpdp.daily();
+    expect(report.retention!.done).toEqual([]);
+    expect(report.retention!.cancelled!.every((t) => t.note === "Active again")).toBe(true);
+    expect(rows("users").find((r) => r.id === "u1")).toMatchObject({ interests: "cricket" });
+  });
+
+  it("reclaims a person whose scheduling run died before inserting the tasks", async () => {
+    const { dpdp, store, advance } = await scheduled();
+    const s = (await store.getSubject("u1"))!;
+    const { lastActiveAt: _, version, updatedAt: __, ...write } = s;
+    const claim = { scheduledAt: PERIOD_END, basedOn: s.lastActiveAt };
+    expect(await store.putSubject({ ...write, data: { inactivity: claim } }, version, PERIOD_END)).toBe(true);
+
+    advance(10 * 60_000);
+    expect((await dpdp.daily()).inactivity).toMatchObject({ scheduled: 0 }); // maybe still running
+    advance(10 * 60_000);
+    expect((await dpdp.daily()).inactivity).toMatchObject({ scheduled: 1 });
+    expect((await dpdp.retention.tasks({ subjectId: "u1" })).length).toBeGreaterThan(0);
+    expect(await dpdp.inactivity.status("u1")).toMatchObject({ state: "erasure-scheduled" });
+  });
+});
+
 describe("activity", () => {
   it("writes at most once an hour per person, unless given a time", async () => {
     const store = memoryStore();
@@ -287,6 +334,48 @@ describe("activity", () => {
     expect((await dpdp.inactivity.status("u2"))!.lastActiveAt).toBe("2027-01-01T00:00:00.000Z");
     await expect(dpdp.activity.touch("u1", "yesterday")).rejects.toMatchObject({ code: "invalid-input" });
     await expect(dpdp.activity.import([{ subjectId: "", lastActiveAt: "2027-01-01T00:00:00Z" }])).rejects.toMatchObject({ code: "invalid-subject" });
+  });
+
+  it("never blocks the person's own action when it can't be recorded", async () => {
+    const store = memoryStore();
+    store.touchSubject = async () => {
+      throw new Error("relation dpdp_subjects does not exist");
+    };
+    const failures: string[] = [];
+    const dpdp = createDpdp({ config, store, now: () => new Date("2028-01-01T00:00:00.000Z"), onActivityError: (_err, id) => void failures.push(id) });
+    await dpdp.consent.grant("u1", ["order_updates"]);
+    await dpdp.consent.withdraw("u1", ["order_updates"]);
+    await dpdp.rights.open("u2", "erasure");
+    const errors: unknown[] = [];
+    expect((await handle(dpdp, { method: "GET", path: "/consents", subjectId: "u3" }, { onError: (e) => void errors.push(e) })).status).toBe(200);
+    expect(failures).toEqual(["u1", "u1", "u2"]);
+    expect(errors).toHaveLength(1);
+    // Called directly, it throws.
+    await expect(dpdp.activity.touch("u4")).rejects.toThrow("dpdp_subjects");
+  });
+
+  it("refuses times in the future, and awaits every write before an import fails", async () => {
+    const store = memoryStore();
+    const now = new Date("2028-01-01T00:00:00.000Z");
+    const dpdp = createDpdp({ config, store, now: () => now });
+    await expect(dpdp.activity.touch("u1", "2028-01-01T00:10:00Z")).rejects.toMatchObject({ code: "invalid-input" });
+    await dpdp.activity.touch("u1", "2028-01-01T00:04:00Z"); // clocks drift a little
+    await expect(dpdp.inactivity.markWarned(["u1"], { at: "2029-01-01T00:00:00Z" })).rejects.toMatchObject({ code: "invalid-input" });
+    const rows = [
+      ...Array.from({ length: 70 }, (_, i) => ({ subjectId: `p${i}`, lastActiveAt: "2027-01-01T00:00:00Z" })),
+      { subjectId: "late", lastActiveAt: "2030-01-01T00:00:00Z" },
+    ];
+    await expect(dpdp.activity.import(rows)).rejects.toMatchObject({ code: "invalid-input" });
+    expect(store.subjects.size).toBe(71); // u1 and every row before the bad one, all written
+  });
+
+  it("stops paging on a store that ignores the cursor", async () => {
+    const store = memoryStore();
+    const list = store.listInactive.bind(store);
+    store.listInactive = ({ after: _, ...filter }) => list(filter);
+    const dpdp = createDpdp({ config, store, now: () => new Date(WARN_AT) });
+    await dpdp.activity.import(Array.from({ length: 1500 }, (_, i) => ({ subjectId: `p${String(i).padStart(4, "0")}`, lastActiveAt: "2027-01-01T00:00:00Z" })));
+    expect((await dpdp.evidence()).inactivity).toMatchObject({ warningsPending: 1000 });
   });
 
   it("is recorded by the person's own actions, never by guards, the access log or staff reads", async () => {

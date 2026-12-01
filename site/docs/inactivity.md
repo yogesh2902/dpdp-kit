@@ -33,7 +33,9 @@ export default defineConfig({
 
 The audit fails when `after` is longer than three years, `warnBefore` is shorter than 48 hours, or `keep` names a purpose you haven't declared. It warns when `keep` is empty, because then a person who comes back can't sign in.
 
-People's activity is kept in the `dpdp_subjects` table. `DPDP_DDL` creates it; on tables from 0.6, run `MIGRATE_0_6_DDL` once (see [Storage](../storage/)). With `inactivity` set, `createDpdp` throws `store-unsupported` if the store doesn't have it. Without `inactivity`, dpdp-kit never reads or writes the table.
+People's activity is kept in the `dpdp_subjects` table. `DPDP_DDL` creates it. **Upgrading from 0.6?** Run `MIGRATE_0_6_DDL` once before you set `inactivity` (see [Storage](../storage/)); it's safe to run twice. Without `inactivity`, dpdp-kit never reads or writes the table.
+
+With `inactivity` set, `createDpdp` throws `store-unsupported` for a custom store that has no subject methods. It can't see whether the table exists: if you forget the migration, recording activity fails and is reported to `onActivityError`, and `daily()` lists the `inactivity` step under `errors`.
 
 ## Record activity
 
@@ -46,7 +48,7 @@ app.use(async (req, res, next) => {
 });
 ```
 
-It writes at most once an hour per person from each process, so it's cheap to call on every request. Pass a time to record an earlier visit: `touch(id, "2027-06-01T10:00:00Z")`. Activity never moves back.
+It writes at most once an hour per person from each process, so it's cheap to call on every request. Pass a time to record an earlier visit: `touch(id, "2027-06-01T10:00:00Z")`. Activity never moves back, and a time more than five minutes in the future is refused.
 
 dpdp-kit also records activity for you, but only for actions the person starts:
 
@@ -56,14 +58,22 @@ dpdp-kit also records activity for you, but only for actions the person starts:
 
 Guards, the access log and staff routes never count: your support team reading an account isn't the person coming back.
 
+These automatic records never get in the way of the action itself. If one fails, the withdrawal or request still goes ahead, and the error goes to `onActivityError` (default `console.error`):
+
+```ts
+const dpdp = createDpdp({ config, store, onActivityError: (error, subjectId) => logger.warn({ error, subjectId }, "activity not recorded") });
+```
+
+A direct `dpdp.activity.touch()` throws instead, so you see the failure.
+
 To start from your own records, import a last-login column once:
 
 ```ts
 const rows = await db.select({ subjectId: users.id, lastActiveAt: users.lastLoginAt }).from(users);
-await dpdp.activity.import(rows);
+await dpdp.activity.import(rows); // { imported: 48210, skipped: 312 }
 ```
 
-Anyone dpdp-kit has no activity for isn't tracked, so import before 13 May 2030.
+Rows with no time (people who never signed in) are skipped and counted. A time in the future stops the import with `invalid-input`, after the rows before it are saved. Anyone dpdp-kit has no activity for isn't tracked, so import before 13 May 2030.
 
 ## Send the warnings
 
@@ -95,7 +105,8 @@ The notice comes in English: translate it into each person's language before sen
 
 - the fields of every purpose except those in `keep`
 - fields only, never whole rows, so the account itself stays
-- legal holds and `minimumRetention` still apply, as for any erasure
+- due at once: the year of `minimumRetention` (Rule 8(3)) counts from the last activity, which was years ago
+- legal holds still apply, as for any erasure
 - processors are told to stop and erase, through their [hooks](../erasure/#processor-hooks)
 
 **Never without a recorded warning.** Someone whose period has ended but who was never warned stays in `pending()`, and the evidence report shows the warning as overdue.
@@ -104,9 +115,9 @@ The notice comes in English: translate it into each person's language before sen
 |---|---|
 | The period ends | `after` (three calendar years) from the last activity, or from 13 May 2027 if later |
 | The warning is due | `warnBefore` before the period ends |
-| Erasure is scheduled | When the period ends, or 48 hours after the warning if that's later |
+| Erasure is due | When the period ends, or 48 hours after the warning if that's later |
 
-If the person comes back after the warning, the warning no longer counts and their clock starts again. If they come back after erasure was scheduled, the tasks that haven't run are cancelled and the `inactivity.cancelled` [event](../events/) fires. Data already erased stays erased.
+If the person comes back after the warning, the warning no longer counts and their clock starts again. If they come back after erasure was scheduled, the tasks that haven't run are cancelled and the `inactivity.cancelled` [event](../events/) fires. The retention runner checks again before it erases, so a cancellation that failed halfway still stops it. Data already erased stays erased.
 
 Check one person:
 

@@ -14,8 +14,9 @@ import { type Duration, durationMs } from "./duration.js";
 import { type ErasurePlan, planErasure } from "./erasure.js";
 import { DpdpError } from "./errors.js";
 import type { ErasureTask } from "./records.js";
+import type { TaskOptions } from "./retention.js";
 import { type ConsentStore, type DpdpStore, isDpdpStore } from "./store.js";
-import { type InactiveCursor, isSubjectStore, type Subject, type SubjectStore, type SubjectWrite, warnedSinceActive } from "./subjects.js";
+import { byActivity, type InactiveCursor, isSubjectStore, type Subject, type SubjectStore, type SubjectWrite, warnedSinceActive } from "./subjects.js";
 
 /** The day Rule 8 comes into force (G.S.R. 846(E), Rule 1(3)). Midnight in India. */
 export const RULES_COMMENCE = "2027-05-13";
@@ -28,6 +29,10 @@ const MIN_WARNING_MS = MIN_WARNING_HOURS * 3_600_000;
 /** A person's automatic activity is written at most once an hour per process. */
 export const TOUCH_THROTTLE_MS = 3_600_000;
 const DAY_MS = 86_400_000;
+/** Times this far ahead of the clock are refused: a future time would pin a person's activity. */
+const FUTURE_SLACK_MS = 5 * 60_000;
+/** A claim to schedule erasure with no tasks recorded this long after it was made is from a run that died. */
+const STALE_CLAIM_MS = 15 * 60_000;
 const PAGE = 1000;
 /** `DailyReport.inactivity.warningsDue` counts up to this many. */
 export const WARNINGS_DUE_CAP = 10_000;
@@ -207,7 +212,7 @@ export interface InactivityEvents {
 export interface ActivityRow {
   subjectId: string;
   /** When they last approached you, e.g. your `last_login_at` column. */
-  lastActiveAt: string | Date;
+  lastActiveAt: string | Date | null;
 }
 
 interface Context {
@@ -215,14 +220,15 @@ interface Context {
   store: ConsentStore;
   now: () => Date;
   maxRetries: number;
-  schedule: (plan: ErasurePlan) => Promise<ErasureTask[]>;
+  schedule: (plan: ErasurePlan, options: TaskOptions) => Promise<ErasureTask[]>;
   emit: <E extends keyof InactivityEvents>(event: E, payload: InactivityEvents[E]) => void;
 }
 
-const isoInput = (value: string | Date | undefined, name: string): string | undefined => {
+const isoInput = (value: string | Date | undefined, name: string, now?: Date): string | undefined => {
   if (value === undefined) return undefined;
   const ms = value instanceof Date ? value.getTime() : typeof value === "string" ? Date.parse(value) : Number.NaN;
   if (Number.isNaN(ms)) throw new DpdpError("invalid-input", `${name} must be a Date or an ISO 8601 date and time, e.g. "2027-06-01T10:00:00Z"`);
+  if (now && ms > now.getTime() + FUTURE_SLACK_MS) throw new DpdpError("invalid-input", `${name} is in the future: ${iso(ms)}`);
   return iso(ms);
 };
 
@@ -263,9 +269,12 @@ export function inactivityRuntime(ctx: Context) {
     let after: InactiveCursor | undefined;
     for (;;) {
       const page = await subjects().listInactive({ before, warned, limit: PAGE, ...(after ? { after } : {}) });
-      yield* page;
-      const last = page.at(-1);
-      if (page.length < PAGE || !last?.lastActiveAt) return;
+      // A store that ignores `after` would return the same page forever: stop instead.
+      const cursor = after;
+      const fresh = cursor ? page.filter((s) => byActivity(s, { ...s, ...cursor }) > 0) : page;
+      yield* fresh;
+      const last = fresh.at(-1);
+      if (page.length < PAGE || fresh.length < page.length || !last?.lastActiveAt) return;
       after = { lastActiveAt: last.lastActiveAt, subjectId: last.subjectId };
     }
   }
@@ -285,11 +294,11 @@ export function inactivityRuntime(ctx: Context) {
       }
     }
     const at = nowIso();
-    await change(s.subjectId, (cur) => {
+    const cleared = await change(s.subjectId, (cur) => {
       const { scheduledAt: _s, basedOn: _b, tasks: _t, ...rest } = recorded(cur);
       return recorded(cur).scheduledAt === undefined ? undefined : withRecorded(cur, { ...rest, cancelledAt: at });
     });
-    ctx.emit("inactivity.cancelled", { subjectId: s.subjectId, cancelled });
+    if (cancelled.length > 0 || cleared) ctx.emit("inactivity.cancelled", { subjectId: s.subjectId, cancelled });
   }
 
   /** Record activity, and cancel erasure scheduled for an earlier spell of inactivity. */
@@ -303,18 +312,28 @@ export function inactivityRuntime(ctx: Context) {
   // One write per person per hour from each process is plenty for a three-year period.
   const touched = new Map<string, number>();
 
+  /** Claimed by a run that never recorded its tasks: it died between the claim and inserting them. */
+  const staleClaim = (s: Subject, nowMs: number) => {
+    const r = recorded(s);
+    return isScheduled(s) && r.tasks === undefined && nowMs - Date.parse(r.scheduledAt!) > STALE_CLAIM_MS;
+  };
+
   async function scheduleFor(s: Subject, warnedAt: string): Promise<boolean> {
     const at = nowIso();
-    // Claim the person first: of two servers running daily() at once, only one schedules.
+    // Claim the person first: of two servers running daily() at once, only one schedules. Tasks are
+    // inserted after the claim, so the retention runner never sees a task without one.
     const claimed = await change(s.subjectId, (cur) =>
-      isScheduled(cur) || !sameTime(cur.lastActiveAt, s.lastActiveAt) ? undefined : withRecorded(cur, { ...recorded(cur), scheduledAt: at, basedOn: s.lastActiveAt! }),
+      (isScheduled(cur) && !staleClaim(cur, Date.parse(at))) || !sameTime(cur.lastActiveAt, s.lastActiveAt)
+        ? undefined
+        : withRecorded(cur, { ...recorded(cur), scheduledAt: at, basedOn: s.lastActiveAt! }),
     );
     if (!claimed) return false;
     const keep = (cfg!.keep ?? []) as readonly string[];
     const plan = planErasure(config, { subjectId: s.subjectId, reason: "inactivity", ended: allPurposes.filter((p) => !keep.includes(p)), remaining: [...keep] });
     let scheduled: ErasureTask[];
     try {
-      scheduled = await ctx.schedule(plan);
+      // Rule 8(3)'s year counts from the processing, and the last activity was years ago: due at once.
+      scheduled = await ctx.schedule(plan, { minimumFrom: s.lastActiveAt! });
     } catch (err) {
       await change(s.subjectId, (cur) => {
         const { scheduledAt: _s, basedOn: _b, ...rest } = recorded(cur);
@@ -331,11 +350,21 @@ export function inactivityRuntime(ctx: Context) {
   }
 
   return {
+    /**
+     * For the retention runner: why an inactivity task must not run, or undefined if it may. It
+     * may only while the erasure it belongs to still stands: the person hasn't been active since.
+     */
+    async vetoTask(task: ErasureTask): Promise<string | undefined> {
+      if (task.reason !== "inactivity" || !cfg) return undefined;
+      const s = await subjects().getSubject(task.subjectId);
+      return s && isScheduled(s) ? undefined : "Active again";
+    },
+
     activity: {
       async touch(subjectId: string, at?: string | Date): Promise<void> {
         if (!cfg) return;
         if (typeof subjectId !== "string" || subjectId.length === 0) throw new DpdpError("invalid-subject", "subjectId must be a non-empty string");
-        const when = isoInput(at, "at");
+        const when = isoInput(at, "at", ctx.now());
         if (when === undefined) {
           const now = ctx.now().getTime();
           const last = touched.get(subjectId);
@@ -348,23 +377,32 @@ export function inactivityRuntime(ctx: Context) {
         await record(subjectId, when);
       },
 
-      async import(rows: Iterable<ActivityRow> | AsyncIterable<ActivityRow>): Promise<number> {
+      async import(rows: Iterable<ActivityRow> | AsyncIterable<ActivityRow>): Promise<{ imported: number; skipped: number }> {
         subjects();
-        let count = 0;
+        const result = { imported: 0, skipped: 0 };
         let batch: Promise<void>[] = [];
-        for await (const row of rows) {
-          if (typeof row?.subjectId !== "string" || row.subjectId.length === 0) throw new DpdpError("invalid-subject", "Each row needs a subjectId");
-          const at = isoInput(row.lastActiveAt, "lastActiveAt");
-          if (at === undefined) throw new DpdpError("invalid-input", `Row for ${row.subjectId} has no lastActiveAt`);
-          batch.push(record(row.subjectId, at));
-          count++;
-          if (batch.length >= 50) {
-            await Promise.all(batch);
-            batch = [];
+        // Every write started is awaited before anything is thrown.
+        const settle = async () => {
+          const failed = (await Promise.allSettled(batch)).find((r) => r.status === "rejected");
+          batch = [];
+          if (failed) throw failed.reason;
+        };
+        try {
+          for await (const row of rows) {
+            if (typeof row?.subjectId !== "string" || row.subjectId.length === 0) throw new DpdpError("invalid-subject", "Each row needs a subjectId");
+            // People who never signed in have nothing to import.
+            if (row.lastActiveAt === null || row.lastActiveAt === undefined) {
+              result.skipped++;
+              continue;
+            }
+            batch.push(record(row.subjectId, isoInput(row.lastActiveAt, `lastActiveAt for ${row.subjectId}`, ctx.now())!));
+            result.imported++;
+            if (batch.length >= 50) await settle();
           }
+        } finally {
+          await settle();
         }
-        await Promise.all(batch);
-        return count;
+        return result;
       },
     },
 
@@ -387,7 +425,7 @@ export function inactivityRuntime(ctx: Context) {
 
       async markWarned(subjectIds: readonly string[], input: { channel?: string; at?: string } = {}): Promise<number> {
         subjects();
-        const at = isoInput(input.at, "at") ?? nowIso();
+        const at = isoInput(input.at, "at", ctx.now()) ?? nowIso();
         let marked = 0;
         for (const id of new Set(subjectIds)) {
           const saved = await change(id, (s) => {
@@ -420,11 +458,13 @@ export function inactivityRuntime(ctx: Context) {
       }
       if (erase) {
         // Never without a recorded warning: only people warned since their last activity are listed.
+        // People already scheduled stay in this list while they remain inactive, so each run reads
+        // past them; a store column for it would avoid that if it ever matters.
         for await (const s of scan(true, erase)) {
           if (report.scheduled >= limit) break;
           const status = inactivityStatus(cfg!, s, now);
-          if (status?.state !== "erasure-due") continue;
-          if (await scheduleFor(s, status.warnedAt!)) report.scheduled++;
+          if (status?.state !== "erasure-due" && !staleClaim(s, now.getTime())) continue;
+          if (await scheduleFor(s, status!.warnedAt!)) report.scheduled++;
         }
       }
       return report;

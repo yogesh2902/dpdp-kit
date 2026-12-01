@@ -29,6 +29,16 @@ export interface RunReport {
   done: ErasureTask[];
   failed: ErasureTask[];
   manual: ErasureTask[];
+  /** Tasks cancelled instead of run, e.g. inactivity erasure for someone who has come back. Only when there were any. */
+  cancelled?: ErasureTask[];
+}
+
+export interface TaskOptions {
+  /**
+   * When the data was last processed, if earlier than now: `minimumRetention` counts from here
+   * instead of from now. Inactivity erasure passes the person's last activity.
+   */
+  minimumFrom?: string;
 }
 
 export const MAX_ATTEMPTS = 5;
@@ -43,10 +53,11 @@ const addMs = (iso: string, ms: number) => new Date(Date.parse(iso) + ms).toISOS
  * periods count from now, the time the plan is scheduled, which is never earlier than the last
  * processing, so data is kept at least as long as the law requires.
  */
-export function tasksFromPlan(config: DpdpConfig<string>, plan: ErasurePlan, now: string): ErasureTask[] {
+export function tasksFromPlan(config: DpdpConfig<string>, plan: ErasurePlan, now: string, options: TaskOptions = {}): ErasureTask[] {
   const minimum: Duration = config.minimumRetention ?? "0d";
   const base = { subjectId: plan.subjectId, reason: plan.reason, createdAt: now, status: "pending" as const, attempts: 0 };
-  const due = (wait: Duration) => addMs(now, durationMs(maxDuration(wait, minimum)));
+  const from = options.minimumFrom !== undefined && Date.parse(options.minimumFrom) < Date.parse(now) ? options.minimumFrom : now;
+  const due = (wait: Duration) => new Date(Math.max(Date.parse(now) + durationMs(wait), Date.parse(from) + durationMs(minimum))).toISOString();
   const tasks: ErasureTask[] = [];
 
   for (const table of plan.tables) {
@@ -100,6 +111,8 @@ export interface RunInput {
   processors: Record<string, ProcessorHooks>;
   now: string;
   limit: number;
+  /** A reason not to run this task, which then becomes `cancelled` with it as the note. */
+  veto?: (task: ErasureTask) => Promise<string | undefined>;
 }
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -132,6 +145,14 @@ export async function runDueTasks(input: RunInput): Promise<RunReport> {
     if (!(await input.store.claimTask({ id: task.id, ...when }))) continue;
     const attempts = task.attempts + 1;
     try {
+      const veto = await input.veto?.(task);
+      if (veto !== undefined) {
+        const { claimedAt: _, ...rest } = task;
+        const cancelled: ErasureTask = { ...rest, status: "cancelled", note: veto };
+        await input.store.updateTask(cancelled);
+        (report.cancelled ??= []).push(cancelled);
+        continue;
+      }
       const result = await carryOut(task, input);
       const { lastError: _, claimedAt: __, ...rest } = task;
       const finished: ErasureTask = result.manual

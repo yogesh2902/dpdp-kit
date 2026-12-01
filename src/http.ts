@@ -275,8 +275,9 @@ async function route<P extends string>(dpdp: Dpdp<P>, req: HttpRequest, options:
   if (!subjectId) return fail(401, "unauthenticated");
   const write = method !== "GET";
   if (write && options.limitWrites && !(await options.limitWrites(subjectId))) return fail(429, "too-many-requests");
-  // The person is using their privacy centre: that counts as approaching you (Rule 8(1)).
-  await dpdp.activity.touch(subjectId);
+  // The person is using their privacy centre: that counts as approaching you (Rule 8(1)). A failure
+  // to record it is reported, never a reason to refuse the request.
+  await dpdp.activity.touch(subjectId).catch((err: unknown) => (options.onError ?? console.error)(err));
   const meta = {
     channel: req.channel ?? options.channel ?? "web",
     ...(req.ip || req.userAgent ? { evidence: { ...(req.ip ? { ip: req.ip } : {}), ...(req.userAgent ? { userAgent: req.userAgent } : {}) } } : {}),
