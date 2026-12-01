@@ -57,6 +57,37 @@ import "dpdp-kit/react/styles.css"; // optional: the default look
 
 `<PrivacyCentre sections={["consents", "requests"]} />` shows some of them, and `language="hi"` starts the choices and their notice in Hindi.
 
+### Children
+
+New in 0.7, with `children` in the config (see [Children](../children/)).
+
+```tsx
+import { AgeQuestion, GuardianConsent } from "dpdp-kit/react";
+
+// At sign-up, before the consent notice
+<AgeQuestion onDone={({ status }) => setStep(status === "child" ? "ask-parent" : "consent")} />
+
+// For a parent, once your app has linked them to the child
+<GuardianConsent
+  ward={childId}
+  wardName="Anu"
+  renderVerification={({ verify, busy }) => (
+    <button disabled={busy} onClick={() => digiLocker.start().then((token) => verify({ token }))}>Verify with DigiLocker</button>
+  )}
+/>
+```
+
+**`<AgeQuestion>`** asks whether the person is 18 or over, with both answers alike, and records the answer as self-declared. Someone under 18 can give their date of birth; only the day they turn 18 leaves the device. Pass `askBirthDate={false}` to skip it.
+
+**`<GuardianConsent>`** lets a parent or guardian make a ward's choices:
+
+- Until your `verifyGuardian` check succeeds, it explains why the check is needed and shows your `renderVerification` form. `verify(details)` sends the details to your check.
+- It then shows `<ConsentNotice>` for the ward, starting from the ward's current consents. Purposes refused for children (`tracking`) are left out, with a line saying why.
+
+The words say the check confirms the guardian is an adult (Rule 10), or saw their appointment (Rule 11). They never say it proves they are the parent. `<ConsentNotice ward={ward}>` is the same notice on its own, for a ward from `useWards()`.
+
+When a child tries to switch on a consent purpose in `<ConsentSettings>` or `<ConsentNotice>`, they are told a parent or guardian makes that choice.
+
 ### Your own words
 
 Every piece of text outside the notice is in `labels`, English by default. The notice itself comes from the server in the person's language.
@@ -124,6 +155,8 @@ function ConsentSettings() {
 | `useRequests()` | The person's requests, and `open(type, details)` | A request is opened, a nominee added |
 | `useNominees()` | Nominees, `nominate`, `revoke` (Section 14) | |
 | `useRights()` | How to make a request and answer times (Rule 14(1)) | |
+| `useAge()` | The person's age status, and `declare({ status, adultOn? })` | They declare an age |
+| `useWards()` | The people they choose for, with `verify`, `grant` and `withdraw` for each | They verify, grant or withdraw |
 | `useDpdpClient()` | The client itself, for anything else | |
 
 Each returns `data`, `loading`, `error` and `reload()`. A late answer never replaces a newer one, so switching languages quickly shows the last one picked.

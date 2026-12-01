@@ -46,7 +46,9 @@ They do what the web components do (see [React](../react/#ready-made-screens)):
 - **`<ConsentNotice>`**: the notice's own text in the person's language, a switch per purpose with every one off, and "Accept selected" and "Reject all" alike. Languages are buttons, each in its own script.
 - **`<PrivacyCentre>`**: `<ConsentSettings>`, `<MyData>` (with a share sheet to save a copy), `<Requests>`, `<Nominees>` and `<HowToReachUs>`, each also exported on its own.
 
-Both scroll by themselves. Inside your own `ScrollView`, pass `scroll={false}`.
+- **`<AgeQuestion>`** and **`<GuardianConsent>`** (new in 0.7): the age question and a parent's choices for a child, as on the [web](../react/#children). The date of birth is a text field in `YYYY-MM-DD`; only the day the person turns 18 is sent. `renderVerification` returns your own React Native form.
+
+The notice, the centre and `<GuardianConsent>` scroll by themselves. Inside your own `ScrollView`, pass `scroll={false}`.
 
 ## Look and words
 
@@ -60,6 +62,6 @@ Switches, buttons and language choices carry accessibility roles and labels, so 
 
 ## Hooks
 
-`useConsents`, `useNotice`, `useMyData`, `useRequests`, `useNominees` and `useRights` are exported here too, the same as in [React](../react/#hooks), for screens of your own.
+`useConsents`, `useNotice`, `useMyData`, `useRequests`, `useNominees`, `useRights`, `useAge` and `useWards` are exported here too, the same as in [React](../react/#hooks), for screens of your own.
 
 For a working app, see [`examples/expo-app`](https://github.com/yogesh2902/dpdp-kit/tree/main/examples/expo-app): an Expo app with these screens, calling the Next.js example's API with a Bearer token.

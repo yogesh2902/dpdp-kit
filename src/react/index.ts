@@ -1,11 +1,13 @@
 // dpdp-kit/react: hooks and ready-made screens over the dpdp-kit HTTP API.
 export {
+  type AgeState,
   type ConsentsState,
   DpdpProvider,
   type DpdpProviderProps,
   type NomineesState,
   type RequestsState,
   type Resource,
+  useAge,
   useConsents,
   useDpdpClient,
   useMyData,
@@ -14,14 +16,20 @@ export {
   useNoticeLanguages,
   useRequests,
   useRights,
+  useWards,
+  type WardsState,
 } from "./hooks.js";
 export { createClient, DpdpClientError } from "../client.js";
 export type * from "../client.js";
 export {
+  AgeQuestion,
+  type AgeQuestionProps,
   ConsentNotice,
   type ConsentNoticeProps,
   ConsentSettings,
   DEFAULT_LABELS,
+  GuardianConsent,
+  type GuardianConsentProps,
   HowToReachUs,
   type Labels,
   LanguagePicker,
@@ -32,4 +40,5 @@ export {
   type PrivacyCentreProps,
   type PrivacyCentreSection,
   Requests,
+  type VerificationProps,
 } from "./components.js";

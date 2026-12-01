@@ -1,5 +1,6 @@
 // An HTTP API over dpdp-kit, without any framework: the routes a privacy centre, a consent screen
 // or a mobile app needs. `dpdp-kit/express`, `dpdp-kit/hono` and `dpdp-kit/next` mount it.
+import { childRule, type GuardianKind, type GuardianMethod, type SubjectStatus } from "./children.js";
 import type { Dpdp } from "./dpdp.js";
 import { DpdpError, type DpdpErrorCode } from "./errors.js";
 import type { NoticeLanguage } from "./languages.js";
@@ -7,6 +8,7 @@ import type { NoticeKind, PrivacyNotice } from "./notice.js";
 import { type Nominee, REQUEST_TYPES, type RequestHistoryEntry, type RequestType, type RightsRequest } from "./records.js";
 import type { AccessSummary, Acknowledgement, RightsInfo } from "./rights.js";
 import type { ConsentEvent } from "./store.js";
+import type { AgeStatus } from "./subjects.js";
 
 /** One request, as the adapters hand it over. */
 export interface HttpRequest {
@@ -161,6 +163,39 @@ export interface NoticeLanguagesResponse {
 }
 /** `GET /notice` is a `PrivacyNotice`, `GET /rights` a `RightsInfo`, `GET /data` an `AccessSummary`. */
 export type { AccessSummary, PrivacyNotice, RightsInfo };
+/** `GET /age` and `POST /age`: the signed-in person's age status, as they see it. */
+export interface AgeResponse {
+  ageStatus?: AgeStatus;
+  /** For a child: the day they turn 18. */
+  adultOn?: string;
+  /** Whether a parent or guardian makes consent choices for them now. */
+  needsGuardian: boolean;
+  /** Their guardian, without who it is: the kind, and whether the guardian's check is done. */
+  guardian?: { kind: GuardianKind; verified: boolean };
+}
+/** Someone the signed-in person is guardian for, in `GET /wards`. */
+export interface Ward<P extends string = string> {
+  subjectId: string;
+  ageStatus: AgeStatus;
+  adultOn?: string;
+  kind: GuardianKind;
+  /** Whether the guardian's check is done. Until it is, they can't consent for the ward. */
+  verified: boolean;
+  /** How the guardian was checked. */
+  verifiedBy?: GuardianMethod;
+  /** Consent purposes that count for the ward now. */
+  consents: P[];
+  /** Purposes refused for the ward whatever anyone agrees: tracking and targeted advertising (Section 9(3)). */
+  refused: P[];
+}
+/** `GET /wards` */
+export interface WardsResponse<P extends string = string> {
+  wards: Ward<P>[];
+}
+/** `POST /wards/:id/verify` */
+export interface VerifyWardResponse<P extends string = string> {
+  ward: Ward<P>;
+}
 /** `GET /admin/requests` */
 export interface AdminRequestsResponse {
   requests: RightsRequest[];
@@ -215,6 +250,12 @@ const PERSON_ROUTES = [
   "GET nominees",
   "POST nominees",
   "DELETE nominees/:id",
+  "GET age",
+  "POST age",
+  "GET wards",
+  "POST wards/:id/verify",
+  "POST wards/:id/consents",
+  "POST wards/:id/consents/withdraw",
 ];
 const ADMIN_ROUTES = [
   "GET admin/requests",
@@ -303,6 +344,16 @@ async function route<P extends string>(dpdp: Dpdp<P>, req: HttpRequest, options:
     return ok({ consents, objections, purposes: list } satisfies ConsentsResponse);
   }
   if (is("POST", "consents")) {
+    if (dpdp.config.children) {
+      // Section 9: a child's own consent doesn't count, so it isn't recorded from here.
+      const list = purposes();
+      const me = await dpdp.guardians.status(subjectId);
+      if (me.needsGuardian) {
+        const rules = list.map((p) => (dpdp.config.purposes[p] ? childRule(dpdp.config.purposes[p]) : "normal"));
+        if (rules.includes("barred")) return fail(403, "child-barred");
+        if (rules.includes("guardian")) return fail(403, "guardian-required");
+      }
+    }
     const language = typeof body.language === "string" ? body.language : undefined;
     const event = await dpdp.consent.grant(subjectId, purposes(), { ...meta, ...(language ? { language: language as NoticeLanguage } : {}) });
     return ok({ event } satisfies GrantResponse, 201);
@@ -346,6 +397,83 @@ async function route<P extends string>(dpdp: Dpdp<P>, req: HttpRequest, options:
   if (is("DELETE", "nominees", ":id")) {
     await dpdp.rights.revokeNominee(subjectId, parts[1]!);
     return ok({ revoked: true });
+  }
+  if (parts[0] === "age" || parts[0] === "wards") return children(dpdp, subjectId, parts, method, body, meta);
+  return fail(404, "not-found");
+}
+
+const asAge = (s: SubjectStatus): AgeResponse => ({
+  ...(s.ageStatus ? { ageStatus: s.ageStatus } : {}),
+  ...(s.adultOn ? { adultOn: s.adultOn } : {}),
+  needsGuardian: s.needsGuardian,
+  ...(s.guardian ? { guardian: { kind: s.guardian.kind, verified: s.guardian.verified !== undefined } } : {}),
+});
+
+/** Section 9: the person's own age, and the people they are guardian for. Only with `config.children`. */
+async function children<P extends string>(
+  dpdp: Dpdp<P>,
+  subjectId: string,
+  parts: string[],
+  method: string,
+  body: Record<string, unknown>,
+  meta: { channel: string; evidence?: Record<string, string> },
+): Promise<HttpResponse> {
+  if (!dpdp.config.children) return fail(404, "not-found");
+  const is = (m: string, ...pattern: string[]) =>
+    method === m && parts.length === pattern.length && pattern.every((p, i) => p.startsWith(":") || p === parts[i]);
+  const purposes = () => strings(body.purposes, "purposes") as P[];
+  const refused = (Object.keys(dpdp.config.purposes) as P[]).filter((p) => childRule(dpdp.config.purposes[p]) === "barred");
+  const ward = async (s: SubjectStatus): Promise<Ward<P>> => ({
+    subjectId: s.subjectId,
+    ageStatus: s.ageStatus!,
+    ...(s.adultOn ? { adultOn: s.adultOn } : {}),
+    kind: s.guardian!.kind,
+    verified: s.guardian!.verified !== undefined,
+    ...(s.guardian!.verified ? { verifiedBy: s.guardian!.verified.method } : {}),
+    consents: await dpdp.consent.active(s.subjectId),
+    refused,
+  });
+  /** The ward, if the signed-in person is their guardian; 404 otherwise, so ids of other people reveal nothing. */
+  const mine = async (id: string) => {
+    const s = await dpdp.guardians.status(id);
+    if (!s.needsGuardian || s.guardian?.id !== subjectId) refuse(404, "not-a-ward");
+    return s;
+  };
+
+  if (is("GET", "age")) return ok(asAge(await dpdp.guardians.status(subjectId)) satisfies AgeResponse);
+  if (is("POST", "age")) {
+    // A person may say they are a child, or an adult when nothing is recorded. Only you can record
+    // that a child is an adult early, or that someone has a lawful guardian (guardians.setAge()).
+    const status = body.status;
+    if (status !== "child" && status !== "adult") return fail(400, "invalid-status");
+    const adultOn = body.adultOn;
+    if (adultOn !== undefined && (status !== "child" || typeof adultOn !== "string")) return fail(400, "invalid-adultOn");
+    const me = await dpdp.guardians.status(subjectId);
+    if (status === "adult" && me.ageStatus !== undefined && me.ageStatus !== "adult") return fail(409, "age-status-locked");
+    if (status === "adult" && me.ageStatus === "adult") return ok(asAge(me) satisfies AgeResponse);
+    const saved = await dpdp.guardians.setAge(subjectId, { status, basis: "self-declared", ...(typeof adultOn === "string" ? { adultOn } : {}) });
+    return ok(asAge(saved) satisfies AgeResponse);
+  }
+  if (is("GET", "wards")) {
+    const list = await dpdp.guardians.wards(subjectId);
+    return ok({ wards: await Promise.all(list.map(ward)) } satisfies WardsResponse<P>);
+  }
+  const id = parts[1]!;
+  if (is("POST", "wards", ":id", "verify")) {
+    await mine(id);
+    const details = object(body.details);
+    return ok({ ward: await ward(await dpdp.guardians.verify(id, details, { guardian: subjectId })) } satisfies VerifyWardResponse<P>);
+  }
+  if (is("POST", "wards", ":id", "consents")) {
+    await mine(id);
+    const language = typeof body.language === "string" ? (body.language as NoticeLanguage) : undefined;
+    const event = await dpdp.consent.grant(id, purposes(), { ...meta, guardian: subjectId, ...(language ? { language } : {}) });
+    return ok({ event } satisfies GrantResponse, 201);
+  }
+  if (is("POST", "wards", ":id", "consents", "withdraw")) {
+    await mine(id);
+    const { event, tasks } = await dpdp.consent.withdraw(id, purposes(), { ...meta, guardian: subjectId });
+    return ok({ event, scheduled: tasks.length } satisfies WithdrawResponse);
   }
   return fail(404, "not-found");
 }

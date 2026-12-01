@@ -47,6 +47,9 @@ The type parameter is your purposes, so a misspelt purpose is a type error, as o
 | `data()` | `GET /data` |
 | `requests()`, `request(id)`, `openRequest(type, details)` | `GET /requests`, `GET /requests/:id`, `POST /requests` |
 | `nominees()`, `nominate(nominee)`, `revokeNominee(id)` | `/nominees` |
+| `age()`, `declareAge({ status, adultOn? })` | `GET /age`, `POST /age` |
+| `wards()`, `verifyWard(id, details)` | `GET /wards`, `POST /wards/:id/verify` |
+| `grantForWard(id, purposes, { language })`, `withdrawForWard(id, purposes)` | `POST /wards/:id/consents`, `POST /wards/:id/consents/withdraw` |
 | `admin.requests(filter)`, `admin.request(id)`, `admin.data(id)` | `GET /admin/requests…` |
 | `admin.verify`, `admin.correct`, `admin.erase`, `admin.resolve`, `admin.reject` | `POST /admin/requests/:id/…` |
 

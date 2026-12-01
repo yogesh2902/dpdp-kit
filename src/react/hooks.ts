@@ -1,13 +1,13 @@
 // React hooks over dpdp-kit/client. No DOM here, so React Native uses the same hooks.
 import { createContext, createElement, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type ClientOptions, createClient, type DpdpClient } from "../client.js";
-import type { AccessSummary, ConsentsResponse, OpenRequestResponse, PersonRequest, PrivacyNotice, PurposeStatus, RightsInfo } from "../http.js";
+import type { AccessSummary, AgeResponse, ConsentsResponse, OpenRequestResponse, PersonRequest, PrivacyNotice, PurposeStatus, RightsInfo, Ward } from "../http.js";
 import type { NoticeLanguage } from "../languages.js";
 import type { NoticeKind } from "../notice.js";
 import type { Nominee, RequestType } from "../records.js";
 
 /** What a hook's data depends on; a change through one hook reloads the others that show it. */
-type Topic = "consents" | "data" | "requests" | "nominees";
+type Topic = "consents" | "data" | "requests" | "nominees" | "age" | "wards";
 
 interface DpdpContextValue {
   client: DpdpClient<string>;
@@ -292,4 +292,66 @@ export function useNominees(): NomineesState {
     [ctx],
   );
   return { data: r.data, loading: r.loading, error: r.error, reload: r.reload, nominees: r.data ?? [], nominate, revoke };
+}
+
+export interface AgeState extends Resource<AgeResponse> {
+  /** Say they are a child (`adultOn`: the day they turn 18) or, when nothing is recorded, an adult. */
+  declare(input: { status: "child" | "adult"; adultOn?: string }): Promise<AgeResponse>;
+}
+
+/** The person's age status and whether a parent or guardian chooses for them (Section 9). Needs `children` in the config. */
+export function useAge(): AgeState {
+  const ctx = useDpdpContext();
+  const r = useResource("age", () => ctx.client.age(), ["age"]);
+  const declare = useCallback(
+    async (input: { status: "child" | "adult"; adultOn?: string }) => {
+      const answer = await ctx.client.declareAge(input);
+      r.set(answer);
+      ctx.changed("age", "consents");
+      return answer;
+    },
+    [ctx, r.set],
+  );
+  return { data: r.data, loading: r.loading, error: r.error, reload: r.reload, declare };
+}
+
+export interface WardsState<P extends string> extends Resource<Ward<P>[]> {
+  wards: Ward<P>[];
+  /** Send the details your `verifyGuardian` check needs. Rejects with `guardian-verification-failed` if it says no. */
+  verify(wardId: string, details: Record<string, unknown>): Promise<Ward<P>>;
+  grant(wardId: string, purposes: readonly P[], options?: { language?: NoticeLanguage }): Promise<void>;
+  withdraw(wardId: string, purposes: readonly P[]): Promise<void>;
+}
+
+/** The people the signed-in person is a parent or guardian for, with their consents, and the actions for them. */
+export function useWards<P extends string = string>(): WardsState<P> {
+  const ctx = useDpdpContext();
+  const client = ctx.client as unknown as DpdpClient<P>;
+  const r = useResource<Ward<P>[]>("wards", () => client.wards(), ["wards"]);
+  const verify = useCallback(
+    async (wardId: string, details: Record<string, unknown>) => {
+      try {
+        return await client.verifyWard(wardId, details);
+      } finally {
+        // A failed check is recorded too, and the list shows the latest state either way.
+        ctx.changed("wards");
+      }
+    },
+    [ctx, client],
+  );
+  const grant = useCallback(
+    async (wardId: string, purposes: readonly P[], o?: { language?: NoticeLanguage }) => {
+      await client.grantForWard(wardId, purposes, o);
+      ctx.changed("wards");
+    },
+    [ctx, client],
+  );
+  const withdraw = useCallback(
+    async (wardId: string, purposes: readonly P[]) => {
+      await client.withdrawForWard(wardId, purposes);
+      ctx.changed("wards");
+    },
+    [ctx, client],
+  );
+  return { data: r.data, loading: r.loading, error: r.error, reload: r.reload, wards: r.data ?? [], verify, grant, withdraw };
 }

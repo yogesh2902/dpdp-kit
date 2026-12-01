@@ -199,6 +199,12 @@ Consents the guardian gave stay valid. You may ask the person to confirm them. F
 
 A child counts as an adult from the start of `adultOn` in UTC, which is 5:30 am in India.
 
+## Screens and routes
+
+The [HTTP API](../http/#routes) serves the person's age (`GET` and `POST /age`) and a guardian's wards (`/wards`), and refuses a child's own consent with 403 `guardian-required`. A person can say they are a child, or an adult when nothing is recorded. Only your code, with `setAge()`, records someone as having a lawful guardian, or a child as an adult early.
+
+[React](../react/#children) and [React Native](../react-native/) have `<AgeQuestion>` and `<GuardianConsent>`, with `useAge()` and `useWards()` for screens of your own. Linking a parent to a child stays in your code: decide how you accept that someone is the parent, then call `guardians.link()`.
+
 ## Read and list
 
 ```ts

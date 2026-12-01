@@ -5,17 +5,24 @@ import { Linking, Pressable, ScrollView, Share, StyleSheet, Switch, Text, TextIn
 import type { NoticeLanguage } from "../languages.js";
 import type { NoticeKind } from "../notice.js";
 import type { RequestType } from "../records.js";
-import { useChanged, useConsents, useDpdpClient, useMyData, useNominees, useNotice, useNoticeLanguages, useRequests, useRights } from "../react/hooks.js";
+import { DpdpClientError } from "../client.js";
+import type { Ward } from "../http.js";
+import { useAge, useChanged, useConsents, useDpdpClient, useMyData, useNominees, useNotice, useNoticeLanguages, useRequests, useRights, useWards } from "../react/hooks.js";
 import { DEFAULT_LABELS, type Labels } from "../react/labels.js";
-import { answerTime, fieldLabel, languageName, noticeParts, show, splitLinks, switchable } from "../react/shared.js";
+import { adultOnFrom, answerTime, fieldLabel, languageName, noticeParts, show, splitLinks, switchable, todayInIndia } from "../react/shared.js";
+
+/** Whether the server refused because a parent or guardian has to choose (Section 9). */
+const forGuardian = (err: unknown) => err instanceof DpdpClientError && (err.code === "guardian-required" || err.code === "child-barred");
 
 export {
+  type AgeState,
   type ConsentsState,
   DpdpProvider,
   type DpdpProviderProps,
   type NomineesState,
   type RequestsState,
   type Resource,
+  useAge,
   useConsents,
   useDpdpClient,
   useMyData,
@@ -24,6 +31,8 @@ export {
   useNoticeLanguages,
   useRequests,
   useRights,
+  useWards,
+  type WardsState,
 } from "../react/hooks.js";
 export { DEFAULT_LABELS, type Labels } from "../react/labels.js";
 export { createClient, DpdpClientError } from "../client.js";
@@ -184,6 +193,12 @@ export interface ConsentNoticeProps<P extends string = string> extends ScreenPro
   onDone?(result: { granted: P[]; language: NoticeLanguage }): void;
   /** Wrap in a ScrollView. Default true; pass false inside your own. */
   scroll?: boolean;
+  /**
+   * Choose for this ward, as their checked parent or guardian (from `useWards()`): the switches start
+   * as the ward's current consents, purposes refused for children are left out, and the choice is
+   * sent for the ward. `<GuardianConsent>` sets it for you.
+   */
+  ward?: Ward<P>;
 }
 
 /**
@@ -191,24 +206,34 @@ export interface ConsentNoticeProps<P extends string = string> extends ScreenPro
  * person's language, a switch per purpose, every one off to start with, and "Accept selected" and
  * "Reject all" alike.
  */
-export function ConsentNotice<P extends string = string>({ language: initial = "en", kind = "consent", onDone, scroll = true, ...look }: ConsentNoticeProps<P>) {
+export function ConsentNotice<P extends string = string>({ language: initial = "en", kind = "consent", onDone, scroll = true, ward, ...look }: ConsentNoticeProps<P>) {
   const { l, c, s } = useLook(look);
   const [language, setLanguage] = useState<NoticeLanguage>(initial);
   const notice = useNotice({ language, kind });
   const client = useDpdpClient<P>();
   const changed = useChanged();
-  const [chosen, setChosen] = useState<ReadonlySet<P>>(new Set());
-  const [state, setState] = useState<"idle" | "saving" | "failed">("idle");
+  const [chosen, setChosen] = useState<ReadonlySet<P>>(new Set(ward?.consents ?? []));
+  const [state, setState] = useState<"idle" | "saving" | "failed" | "guardian">("idle");
   const parts = notice.data ? noticeParts(notice.data) : undefined;
+  const items = parts?.items.filter((i) => !ward?.refused.includes(i.purpose as P)) ?? [];
 
   async function finish(granted: P[]) {
-    if (granted.length > 0) {
+    const grant = ward ? granted.filter((p) => !ward.consents.includes(p)) : granted;
+    const withdraw = ward ? ward.consents.filter((p) => !granted.includes(p) && items.some((i) => i.purpose === p)) : [];
+    if (grant.length > 0 || withdraw.length > 0) {
       setState("saving");
       try {
-        await client.grant(granted, { language });
-        changed("consents", "data");
-      } catch {
-        setState("failed");
+        if (ward) {
+          if (grant.length > 0) await client.grantForWard(ward.subjectId, grant, { language });
+          if (withdraw.length > 0) await client.withdrawForWard(ward.subjectId, withdraw);
+          changed("wards");
+        } else {
+          await client.grant(grant, { language });
+          changed("consents", "data");
+        }
+      } catch (err) {
+        setState(forGuardian(err) ? "guardian" : "failed");
+        if (ward) changed("wards");
         return;
       }
     }
@@ -229,7 +254,7 @@ export function ConsentNotice<P extends string = string>({ language: initial = "
             {parts.intro.map((line, i) => (
               <Linked key={i} text={line} s={s} style={s.intro} />
             ))}
-            {parts.items.map(({ purpose: key, text, data }) => {
+            {items.map(({ purpose: key, text, data }) => {
               const purpose = key as P;
               const on = chosen.has(purpose);
               return (
@@ -256,7 +281,8 @@ export function ConsentNotice<P extends string = string>({ language: initial = "
             {parts.footer.map((line, i) => (
               <Linked key={i} text={line} s={s} style={s.small} />
             ))}
-            {state === "failed" && <Live text={l.notSaved} error s={s} />}
+            {ward && ward.refused.length > 0 ? <Text style={s.small}>{l.refusedForChildren}</Text> : null}
+            {(state === "failed" || state === "guardian") && <Live text={state === "guardian" ? l.guardianRequired : l.notSaved} error s={s} />}
             <View style={s.actions}>
               {kind === "consent" ? (
                 <>
@@ -264,7 +290,7 @@ export function ConsentNotice<P extends string = string>({ language: initial = "
                   <Button
                     label={l.acceptSelected}
                     disabled={state === "saving"}
-                    onPress={() => finish(parts.items.map((i) => i.purpose as P).filter((p) => chosen.has(p)))}
+                    onPress={() => finish(items.map((i) => i.purpose as P).filter((p) => chosen.has(p)))}
                     s={s}
                   />
                 </>
@@ -303,7 +329,7 @@ export function ConsentSettings({ language: initial = "en", ...look }: ScreenPro
   const [language, setLanguage] = useState<NoticeLanguage>(initial);
   const notice = useNotice({ language });
   const parts = notice.data ? noticeParts(notice.data) : undefined;
-  const [said, setSaid] = useState<"" | "saved" | "failed">("");
+  const [said, setSaid] = useState<"" | "saved" | "failed" | "guardian">("");
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
   const [showNotice, setShowNotice] = useState(false);
   const choices = consents.purposes.filter(switchable);
@@ -314,7 +340,7 @@ export function ConsentSettings({ language: initial = "en", ...look }: ScreenPro
     setConfirming(undefined);
     consents.set(purpose, on, { language }).then(
       () => setSaid("saved"),
-      () => setSaid("failed"),
+      (err: unknown) => setSaid(forGuardian(err) ? "guardian" : "failed"),
     );
   };
 
@@ -378,7 +404,7 @@ export function ConsentSettings({ language: initial = "en", ...look }: ScreenPro
           ))}
         </View>
       )}
-      <Live text={said === "saved" ? l.saved : said === "failed" ? l.notSaved : ""} error={said === "failed"} s={s} />
+      <Live text={said === "saved" ? l.saved : said === "failed" ? l.notSaved : said === "guardian" ? l.guardianRequired : ""} error={said === "failed" || said === "guardian"} s={s} />
     </Card>
   );
 }
@@ -596,6 +622,130 @@ export function PrivacyCentre({ sections = ["consents", "data", "requests", "nom
   return (
     <Scroll scroll={scroll} s={s}>
       {sections.map((p) => parts[p])}
+    </Scroll>
+  );
+}
+
+export interface AgeQuestionProps extends ScreenProps {
+  /** Ask a person under 18 for their date of birth, to know when they turn 18. Only that day is sent. Default true. */
+  askBirthDate?: boolean;
+  onDone?(answer: { status: "child" | "adult"; adultOn?: string }): void;
+}
+
+/**
+ * Asks whether the person is 18 or over, with both answers alike, and records it as self-declared.
+ * Someone under 18 can give their date of birth (`YYYY-MM-DD`); only the day they turn 18 is sent.
+ */
+export function AgeQuestion({ askBirthDate = true, onDone, ...look }: AgeQuestionProps) {
+  const { l, s } = useLook(look);
+  const age = useAge();
+  const [step, setStep] = useState<"ask" | "birth" | "saving" | "done" | "failed" | "locked">("ask");
+  const [birth, setBirth] = useState("");
+  const [answer, setAnswer] = useState<"child" | "adult">("adult");
+
+  async function send(status: "child" | "adult", adultOn?: string) {
+    setAnswer(status);
+    setStep("saving");
+    try {
+      await age.declare({ status, ...(adultOn ? { adultOn } : {}) });
+      setStep("done");
+      onDone?.({ status, ...(adultOn ? { adultOn } : {}) });
+    } catch (err) {
+      setStep(err instanceof DpdpClientError && err.code === "age-status-locked" ? "locked" : "failed");
+    }
+  }
+  function under() {
+    const adultOn = birth ? adultOnFrom(birth.trim()) : undefined;
+    if (adultOn && adultOn <= todayInIndia()) return send("adult");
+    return send("child", adultOn);
+  }
+
+  return (
+    <View style={s.card}>
+      <Text style={s.title} accessibilityRole="header">
+        {l.ageQuestion}
+      </Text>
+      {step === "done" ? (
+        <Live text={answer === "child" ? l.ageChildDone : l.ageAdultDone} s={s} />
+      ) : step === "birth" ? (
+        <View style={{ gap: 6 }}>
+          <Text style={s.label}>{l.ageBirthDate}</Text>
+          <TextInput style={s.input} value={birth} onChangeText={setBirth} placeholder="YYYY-MM-DD" keyboardType="numbers-and-punctuation" accessibilityLabel={l.ageBirthDate} accessibilityHint={l.ageBirthDateHint} />
+          <Text style={s.small}>{l.ageBirthDateHint}</Text>
+          <Button label={l.continue} onPress={under} s={s} />
+        </View>
+      ) : (
+        <View style={s.actions}>
+          <Button label={l.ageAdult} disabled={step === "saving"} onPress={() => send("adult")} s={s} />
+          <Button label={l.ageChild} disabled={step === "saving"} onPress={() => (askBirthDate ? setStep("birth") : under())} s={s} />
+        </View>
+      )}
+      {step === "failed" || step === "locked" ? <Live text={step === "locked" ? l.guardianRequired : l.notSaved} error s={s} /> : null}
+    </View>
+  );
+}
+
+/** What `renderVerification` gets: the ward, and `verify` to send the details your check needs. */
+export interface VerificationProps<P extends string = string> {
+  ward: Ward<P>;
+  /** Send the details to your `verifyGuardian` check. Resolves once confirmed; rejects if not. */
+  verify(details: Record<string, unknown>): Promise<void>;
+  failed: boolean;
+  busy: boolean;
+}
+
+export interface GuardianConsentProps<P extends string = string> extends ScreenProps {
+  /** The ward's id, from `useWards()`. */
+  ward: string;
+  /** How to name them in the heading. Default: the id. */
+  wardName?: string;
+  /** Your form for the check of the guardian, e.g. a "Verify with DigiLocker" button. Shown until the check succeeds. */
+  renderVerification?(props: VerificationProps<P>): ReactNode;
+  language?: NoticeLanguage;
+  onDone?(result: { granted: P[]; language: NoticeLanguage }): void;
+  /** Wrap in a ScrollView. Default true. */
+  scroll?: boolean;
+}
+
+/**
+ * A parent or guardian makes a ward's consent choices (Section 9(1)): first their check, through your
+ * `renderVerification` form, then the consent notice with purposes refused for children left out.
+ * Nothing here says the check proves they are the parent.
+ */
+export function GuardianConsent<P extends string = string>({ ward: wardId, wardName, renderVerification, language, onDone, scroll = true, ...look }: GuardianConsentProps<P>) {
+  const { l, s } = useLook(look);
+  const wards = useWards<P>();
+  const ward = wards.wards.find((w) => w.subjectId === wardId);
+  const [check, setCheck] = useState<"idle" | "busy" | "failed">("idle");
+
+  const verify = async (details: Record<string, unknown>) => {
+    setCheck("busy");
+    try {
+      await wards.verify(wardId, details);
+      setCheck("idle");
+    } catch (err) {
+      setCheck("failed");
+      throw err;
+    }
+  };
+
+  return (
+    <Scroll scroll={scroll} s={s}>
+      <Card heading={l.choicesFor(wardName ?? wardId)} s={s}>
+        <Status loading={wards.loading && !wards.data} error={!wards.data && wards.error} retry={wards.reload} l={l} s={s} />
+        {wards.data && !ward ? <Text style={s.text}>{l.noWards}</Text> : null}
+        {ward && !ward.verified ? (
+          <View style={{ gap: 8 }}>
+            <Text style={s.intro}>{l.guardianCheck(ward.kind)}</Text>
+            {renderVerification?.({ ward, verify, failed: check === "failed", busy: check === "busy" })}
+            {check === "failed" ? <Live text={l.guardianCheckFailed} error s={s} /> : null}
+          </View>
+        ) : null}
+        {ward?.verified ? <Live text={l.guardianCheckDone} s={s} /> : null}
+      </Card>
+      {ward?.verified ? (
+        <ConsentNotice<P> key={ward.consents.join(",")} ward={ward} scroll={false} {...(language ? { language } : {})} {...(onDone ? { onDone } : {})} {...look} />
+      ) : null}
     </Scroll>
   );
 }

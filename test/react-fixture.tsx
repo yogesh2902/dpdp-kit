@@ -75,3 +75,39 @@ export function setup() {
   const wrapper = ({ children }: { children: ReactNode }) => <DpdpProvider client={client}>{children}</DpdpProvider>;
   return { dpdp, control, wrapper };
 }
+
+/** The same shop with children's data on: offers need a parent, analytics is refused for children. */
+export const childConfig = defineConfig({
+  ...config,
+  purposes: {
+    ...config.purposes,
+    offers: { ...config.purposes.offers, tracking: false },
+    analytics: { basis: "consent", retain: { afterWithdrawal: "0d" }, description: "App analytics", tracking: "behavioural-monitoring" },
+  },
+  data: { ...config.data, events: { table: "events", subject: "user_id", fields: { device: { category: "device", purposes: ["analytics"], label: "Device" } } } },
+  notice: { links: config.notice!.links },
+  children: {},
+});
+
+/**
+ * A provider for the children's screens, signed in as `as.user` (change it between renders). The
+ * guardian check accepts `{ token: "ok" }`.
+ */
+export function setupChildren() {
+  const dpdp = createDpdp({
+    config: childConfig,
+    store: memoryStore(),
+    verifyGuardian: ({ details }) => (details.token === "ok" ? { ok: true, method: "virtual-token", ref: "dl-1" } : { ok: false, reason: "no" }),
+  });
+  const as = { user: "mum" };
+  const handlers = createHandlers(dpdp, { base: "/privacy", subject: () => as.user });
+  const client = createClient({
+    base: "http://shop.test/privacy",
+    fetch: (async (url: string, init?: RequestInit) => {
+      const req = new Request(url, init);
+      return handlers[req.method as "GET" | "POST" | "DELETE"](req);
+    }) as typeof fetch,
+  });
+  const wrapper = ({ children }: { children: ReactNode }) => <DpdpProvider client={client}>{children}</DpdpProvider>;
+  return { dpdp, as, client, wrapper };
+}

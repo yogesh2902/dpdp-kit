@@ -106,6 +106,7 @@ export {
 export { type ConsentStats, isStatsStore, type StatsStore, type TaskCounts } from "./stats.js";
 export {
   type AdminRequestsResponse,
+  type AgeResponse,
   type ApiOptions,
   type ConsentsResponse,
   type CorrectResponse,
@@ -124,6 +125,9 @@ export {
   type PersonRequest,
   type PurposeStatus,
   type RequestsResponse,
+  type VerifyWardResponse,
+  type Ward,
+  type WardsResponse,
   type WithdrawResponse,
 } from "./http.js";
 export {

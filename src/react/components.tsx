@@ -4,9 +4,11 @@ import { type FormEvent, type ReactNode, useId, useState } from "react";
 import type { NoticeLanguage } from "../languages.js";
 import type { NoticeKind } from "../notice.js";
 import type { RequestType } from "../records.js";
-import { useChanged, useConsents, useDpdpClient, useMyData, useNominees, useNotice, useNoticeLanguages, useRequests, useRights } from "./hooks.js";
+import { DpdpClientError } from "../client.js";
+import type { Ward } from "../http.js";
+import { useAge, useChanged, useConsents, useDpdpClient, useMyData, useNominees, useNotice, useNoticeLanguages, useRequests, useRights, useWards } from "./hooks.js";
 import { DEFAULT_LABELS, type Labels } from "./labels.js";
-import { answerTime, fieldLabel, languageName, noticeParts, show, splitLinks, switchable } from "./shared.js";
+import { adultOnFrom, answerTime, fieldLabel, languageName, noticeParts, show, splitLinks, switchable, todayInIndia } from "./shared.js";
 
 export { DEFAULT_LABELS, type Labels } from "./labels.js";
 
@@ -86,7 +88,16 @@ export interface ConsentNoticeProps<P extends string = string> {
   onDone?(result: { granted: P[]; language: NoticeLanguage }): void;
   labels?: Partial<Labels>;
   className?: string;
+  /**
+   * Choose for this ward, as their checked parent or guardian (from `useWards()`): the switches start
+   * as the ward's current consents, purposes refused for children are left out, and the choice is
+   * sent for the ward. `<GuardianConsent>` sets it for you.
+   */
+  ward?: Ward<P>;
 }
+
+/** Whether the server refused because a parent or guardian has to choose (Section 9). */
+const forGuardian = (err: unknown) => err instanceof DpdpClientError && (err.code === "guardian-required" || err.code === "child-barred");
 
 /**
  * The consent request (Section 6) with the notice (Section 5, Rule 3): the notice's own text, in
@@ -94,28 +105,38 @@ export interface ConsentNoticeProps<P extends string = string> {
  * selected" and "Reject all" look the same, so neither is pushed. The server records the grant
  * with the notice's version and keeps the notice as proof.
  */
-export function ConsentNotice<P extends string = string>({ language: initial = "en", kind = "consent", onDone, labels, className }: ConsentNoticeProps<P>) {
+export function ConsentNotice<P extends string = string>({ language: initial = "en", kind = "consent", onDone, labels, className, ward }: ConsentNoticeProps<P>) {
   const l = { ...DEFAULT_LABELS, ...labels };
   const [language, setLanguage] = useState<NoticeLanguage>(initial);
   const notice = useNotice({ language, kind });
   const client = useDpdpClient<P>();
   const changed = useChanged();
-  const [chosen, setChosen] = useState<ReadonlySet<P>>(new Set());
-  const [state, setState] = useState<"idle" | "saving" | "failed">("idle");
+  const [chosen, setChosen] = useState<ReadonlySet<P>>(new Set(ward?.consents ?? []));
+  const [state, setState] = useState<"idle" | "saving" | "failed" | "guardian">("idle");
   const id = useId();
 
   const n = notice.data;
   // The notice text is what was saved as proof: show its lines, with each purpose's two as a choice.
   const parts = n ? noticeParts(n) : undefined;
+  const items = parts?.items.filter((i) => !ward?.refused.includes(i.purpose as P)) ?? [];
 
   async function finish(granted: P[]) {
-    if (granted.length > 0) {
+    const grant = ward ? granted.filter((p) => !ward.consents.includes(p)) : granted;
+    const withdraw = ward ? ward.consents.filter((p) => !granted.includes(p) && items.some((i) => i.purpose === p)) : [];
+    if (grant.length > 0 || withdraw.length > 0) {
       setState("saving");
       try {
-        await client.grant(granted, { language });
-        changed("consents", "data");
-      } catch {
-        setState("failed");
+        if (ward) {
+          if (grant.length > 0) await client.grantForWard(ward.subjectId, grant, { language });
+          if (withdraw.length > 0) await client.withdrawForWard(ward.subjectId, withdraw);
+          changed("wards");
+        } else {
+          await client.grant(grant, { language });
+          changed("consents", "data");
+        }
+      } catch (err) {
+        setState(forGuardian(err) ? "guardian" : "failed");
+        if (ward) changed("wards");
         return;
       }
     }
@@ -134,7 +155,7 @@ export function ConsentNotice<P extends string = string>({ language: initial = "
             <p key={i} className="dpdp-intro"><Linkified text={line} /></p>
           ))}
           <ul className="dpdp-purposes">
-            {parts.items.map(({ purpose: key, text, data: dataLine }, i) => {
+            {items.map(({ purpose: key, text, data: dataLine }, i) => {
               const purpose = key as P;
               const on = chosen.has(purpose);
               return (
@@ -161,14 +182,15 @@ export function ConsentNotice<P extends string = string>({ language: initial = "
               <p key={i}><Linkified text={line} /></p>
             ))}
           </div>
-          {state === "failed" && <p className="dpdp-error" role="alert">{l.notSaved}</p>}
+          {ward && ward.refused.length > 0 && <p className="dpdp-section-intro">{l.refusedForChildren}</p>}
+          {(state === "failed" || state === "guardian") && <p className="dpdp-error" role="alert">{state === "guardian" ? l.guardianRequired : l.notSaved}</p>}
           <div className="dpdp-actions">
             {kind === "consent" ? (
               <>
                 <button type="button" className="dpdp-button" disabled={state === "saving"} onClick={() => finish([])}>
                   {l.rejectAll}
                 </button>
-                <button type="button" className="dpdp-button" disabled={state === "saving"} onClick={() => finish(n.items.map((i) => i.purpose as P).filter((p) => chosen.has(p)))}>
+                <button type="button" className="dpdp-button" disabled={state === "saving"} onClick={() => finish(items.map((i) => i.purpose as P).filter((p) => chosen.has(p)))}>
                   {l.acceptSelected}
                 </button>
               </>
@@ -208,7 +230,7 @@ export function ConsentSettings({ labels, language: initial = "en" }: { labels?:
   const [language, setLanguage] = useState<NoticeLanguage>(initial);
   const notice = useNotice({ language });
   const parts = notice.data ? noticeParts(notice.data) : undefined;
-  const [said, setSaid] = useState<"" | "saved" | "failed">("");
+  const [said, setSaid] = useState<"" | "saved" | "failed" | "guardian">("");
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
   const id = useId();
   const choices = consents.purposes.filter(switchable);
@@ -219,7 +241,7 @@ export function ConsentSettings({ labels, language: initial = "en" }: { labels?:
     setConfirming(undefined);
     consents.set(purpose, on, { language }).then(
       () => setSaid("saved"),
-      () => setSaid("failed"),
+      (err: unknown) => setSaid(forGuardian(err) ? "guardian" : "failed"),
     );
   };
 
@@ -277,8 +299,8 @@ export function ConsentSettings({ labels, language: initial = "en" }: { labels?:
           </ul>
         </div>
       )}
-      <p className={cx("dpdp-live", said === "failed" && "dpdp-error")} role="status" aria-live="polite">
-        {said === "saved" ? l.saved : said === "failed" ? l.notSaved : ""}
+      <p className={cx("dpdp-live", (said === "failed" || said === "guardian") && "dpdp-error")} role="status" aria-live="polite">
+        {said === "saved" ? l.saved : said === "failed" ? l.notSaved : said === "guardian" ? l.guardianRequired : ""}
       </p>
     </Section>
   );
@@ -523,4 +545,149 @@ export function PrivacyCentre({ sections = ["consents", "data", "requests", "nom
     contact: <HowToReachUs key="contact" {...(labels ? { labels } : {})} />,
   };
   return <div className={cx("dpdp-centre", className)}>{sections.map((s) => parts[s])}</div>;
+}
+
+export interface AgeQuestionProps {
+  /** Ask a person under 18 for their date of birth, to know when they turn 18. Only that day is sent. Default true. */
+  askBirthDate?: boolean;
+  /** Called once the answer is recorded. */
+  onDone?(answer: { status: "child" | "adult"; adultOn?: string }): void;
+  labels?: Partial<Labels>;
+  className?: string;
+}
+
+/**
+ * Asks whether the person is 18 or over (Section 2(f)), with both answers alike, and records it as
+ * self-declared. Someone under 18 can give their date of birth; only the day they turn 18 leaves
+ * the device. A person recorded as a child can't answer that they are an adult.
+ */
+export function AgeQuestion({ askBirthDate = true, onDone, labels, className }: AgeQuestionProps) {
+  const l = { ...DEFAULT_LABELS, ...labels };
+  const age = useAge();
+  const [step, setStep] = useState<"ask" | "birth" | "saving" | "done" | "failed" | "locked">("ask");
+  const [birth, setBirth] = useState("");
+  const [answer, setAnswer] = useState<"child" | "adult">("adult");
+  const id = useId();
+
+  async function send(status: "child" | "adult", adultOn?: string) {
+    setAnswer(status);
+    setStep("saving");
+    try {
+      await age.declare({ status, ...(adultOn ? { adultOn } : {}) });
+      setStep("done");
+      onDone?.({ status, ...(adultOn ? { adultOn } : {}) });
+    } catch (err) {
+      setStep(err instanceof DpdpClientError && err.code === "age-status-locked" ? "locked" : "failed");
+    }
+  }
+
+  function under(e?: FormEvent) {
+    e?.preventDefault();
+    const adultOn = birth ? adultOnFrom(birth) : undefined;
+    // A birth date 18 or more years ago answers the question the other way.
+    if (adultOn && adultOn <= todayInIndia()) return send("adult");
+    return send("child", adultOn);
+  }
+
+  return (
+    <section className={cx("dpdp-notice", "dpdp-age", className)} aria-labelledby={`${id}-q`} data-state={step}>
+      <h2 id={`${id}-q`} className="dpdp-title">{l.ageQuestion}</h2>
+      {step === "done" ? (
+        <p className="dpdp-live" role="status">{answer === "child" ? l.ageChildDone : l.ageAdultDone}</p>
+      ) : step === "birth" ? (
+        <form className="dpdp-form" onSubmit={under}>
+          <label htmlFor={`${id}-birth`}>{l.ageBirthDate}</label>
+          <input id={`${id}-birth`} type="date" value={birth} max={todayInIndia()} aria-describedby={`${id}-hint`} onChange={(e) => setBirth(e.target.value)} />
+          <p id={`${id}-hint`} className="dpdp-section-intro">{l.ageBirthDateHint}</p>
+          <button type="submit" className="dpdp-button">{l.continue}</button>
+        </form>
+      ) : (
+        <div className="dpdp-actions">
+          <button type="button" className="dpdp-button" disabled={step === "saving"} onClick={() => send("adult")}>
+            {l.ageAdult}
+          </button>
+          <button type="button" className="dpdp-button" disabled={step === "saving"} onClick={() => (askBirthDate ? setStep("birth") : under())}>
+            {l.ageChild}
+          </button>
+        </div>
+      )}
+      {(step === "failed" || step === "locked") && (
+        <p className="dpdp-error" role="alert">{step === "locked" ? l.guardianRequired : l.notSaved}</p>
+      )}
+    </section>
+  );
+}
+
+/** What `renderVerification` gets: the ward, and `verify` to send the details your check needs. */
+export interface VerificationProps<P extends string = string> {
+  ward: Ward<P>;
+  /** Send the details to your `verifyGuardian` check. Resolves once confirmed; rejects if not. */
+  verify(details: Record<string, unknown>): Promise<void>;
+  /** Whether the last attempt failed. The component also shows `guardianCheckFailed`. */
+  failed: boolean;
+  /** Whether an attempt is on its way. */
+  busy: boolean;
+}
+
+export interface GuardianConsentProps<P extends string = string> {
+  /** The ward's id, from `useWards()`. */
+  ward: string;
+  /** How to name them in the heading, e.g. their first name. Default: the id. */
+  wardName?: string;
+  /**
+   * Your form for the check of the guardian, e.g. a "Verify with DigiLocker" button. Shown until the
+   * check succeeds. Without it, only the explanation shows.
+   */
+  renderVerification?(props: VerificationProps<P>): ReactNode;
+  language?: NoticeLanguage;
+  onDone?(result: { granted: P[]; language: NoticeLanguage }): void;
+  labels?: Partial<Labels>;
+  className?: string;
+}
+
+/**
+ * A parent or guardian makes a ward's consent choices (Section 9(1)). First their check runs (Rule 10
+ * for a parent: that they are an identifiable adult; Rule 11 for the lawful guardian of an adult with
+ * disability), through your `renderVerification` form. Then the consent notice, as `<ConsentNotice>`
+ * shows it, with purposes refused for children left out. Nothing here says the check proves they are
+ * the parent.
+ */
+export function GuardianConsent<P extends string = string>({ ward: wardId, wardName, renderVerification, language, onDone, labels, className }: GuardianConsentProps<P>) {
+  const l = { ...DEFAULT_LABELS, ...labels };
+  const wards = useWards<P>();
+  const ward = wards.wards.find((w) => w.subjectId === wardId);
+  const [check, setCheck] = useState<"idle" | "busy" | "failed">("idle");
+  const id = useId();
+
+  const verify = async (details: Record<string, unknown>) => {
+    setCheck("busy");
+    try {
+      await wards.verify(wardId, details);
+      setCheck("idle");
+    } catch (err) {
+      setCheck("failed");
+      throw err;
+    }
+  };
+
+  return (
+    <section className={cx("dpdp-centre", "dpdp-guardian", className)} aria-labelledby={id} data-state={ward?.verified ? "verified" : "unverified"}>
+      <h2 id={id} className="dpdp-heading">{l.choicesFor(wardName ?? wardId)}</h2>
+      <Status loading={wards.loading && !wards.data} error={!wards.data && wards.error} labels={l} retry={wards.reload} />
+      {wards.data && !ward && <p>{l.noWards}</p>}
+      {ward && !ward.verified && (
+        <div className="dpdp-check">
+          <p className="dpdp-section-intro">{l.guardianCheck(ward.kind)}</p>
+          {renderVerification?.({ ward, verify, failed: check === "failed", busy: check === "busy" })}
+          {check === "failed" && <p className="dpdp-error" role="alert">{l.guardianCheckFailed}</p>}
+        </div>
+      )}
+      {ward?.verified && (
+        <>
+          <p className="dpdp-live" role="status">{l.guardianCheckDone}</p>
+          <ConsentNotice<P> key={ward.consents.join(",")} ward={ward} {...(language ? { language } : {})} {...(onDone ? { onDone } : {})} labels={l} />
+        </>
+      )}
+    </section>
+  );
 }

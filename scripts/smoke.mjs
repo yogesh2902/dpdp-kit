@@ -53,6 +53,9 @@ await import("dpdp-kit/hono");
   const { PrivacyCentre } = await import("dpdp-kit/react");
   const centre = renderToString(createElement(DpdpProvider, { options: { fetch: () => Promise.reject(new Error("no")) } }, createElement(PrivacyCentre)));
   if (!centre.includes('class="dpdp-centre"') || !centre.includes("Loading…")) fail("dpdp-kit/react <PrivacyCentre> server render");
+  const { AgeQuestion, GuardianConsent } = await import("dpdp-kit/react");
+  const kids = renderToString(createElement(DpdpProvider, { options: { fetch: () => Promise.reject(new Error("no")) } }, createElement(AgeQuestion), createElement(GuardianConsent, { ward: "k" })));
+  if (!kids.includes("Are you 18 or over?") || !kids.includes("dpdp-guardian")) fail("dpdp-kit/react children's screens server render");
   const css = createRequire(import.meta.url).resolve("dpdp-kit/react/styles.css");
   if (!css.endsWith("dist/react.css")) fail(`dpdp-kit/react/styles.css resolves to ${css}`);
 }

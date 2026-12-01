@@ -56,6 +56,31 @@ export interface Labels {
   answerTimes: string;
   days: (n: number) => string;
   grievances: string;
+  /** `<AgeQuestion>`: the question, and the two answers. */
+  ageQuestion: string;
+  ageAdult: string;
+  ageChild: string;
+  /** Asked of someone under 18, to work out when they turn 18. Only that day is sent. */
+  ageBirthDate: string;
+  ageBirthDateHint: string;
+  /** Shown after someone says they are under 18. */
+  ageChildDone: string;
+  ageAdultDone: string;
+  /** Shown to a child where they can't choose for themselves. */
+  guardianRequired: string;
+  /** `<GuardianConsent>` and the wards list. */
+  wardsHeading: string;
+  wardsIntro: string;
+  noWards: string;
+  /** Heading of the choices made for one ward; `name` is what you pass as `wardName`, or their id. */
+  choicesFor: (name: string) => string;
+  /** Why the guardian is checked before they can choose. Never says the check proves they are the parent. */
+  guardianCheck: (kind: "parent" | "lawful-guardian") => string;
+  guardianCheckDone: string;
+  guardianCheckFailed: string;
+  checkDetails: string;
+  /** Purposes nobody can turn on for a child (Section 9(3)). */
+  refusedForChildren: string;
 }
 
 export const DEFAULT_LABELS: Labels = {
@@ -114,4 +139,24 @@ export const DEFAULT_LABELS: Labels = {
   answerTimes: "We answer",
   days: (n) => `within ${n} day${n === 1 ? "" : "s"}`,
   grievances: "Complaints",
+  ageQuestion: "Are you 18 or over?",
+  ageAdult: "Yes, I'm 18 or over",
+  ageChild: "No, I'm under 18",
+  ageBirthDate: "Your date of birth",
+  ageBirthDateHint: "We only keep the day you turn 18.",
+  ageChildDone: "Thanks. A parent or guardian will make some choices for you.",
+  ageAdultDone: "Thanks.",
+  guardianRequired: "A parent or guardian makes this choice for you.",
+  wardsHeading: "People you choose for",
+  wardsIntro: "As their parent or guardian, you make their privacy choices until they can make their own.",
+  noWards: "Nobody is linked to you.",
+  choicesFor: (name) => `Choices for ${name}`,
+  guardianCheck: (kind) =>
+    kind === "parent"
+      ? "Before you choose for them, we need to confirm that you're an adult."
+      : "Before you choose for them, we need to see the order that appointed you as their guardian.",
+  guardianCheckDone: "Your details are confirmed.",
+  guardianCheckFailed: "We couldn't confirm your details. Please check them and try again.",
+  checkDetails: "Confirm my details",
+  refusedForChildren: "Not available to children, whatever anyone agrees: tracking, behaviour monitoring and targeted advertising.",
 };

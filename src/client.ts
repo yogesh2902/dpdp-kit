@@ -4,6 +4,10 @@
 import type {
   AccessSummary,
   AdminRequestsResponse,
+  AgeResponse,
+  VerifyWardResponse,
+  Ward,
+  WardsResponse,
   ConsentsResponse,
   CorrectResponse,
   ErrorResponse,
@@ -76,6 +80,21 @@ export interface DpdpClient<P extends string = string> {
   nominees(): Promise<Nominee[]>;
   nominate(nominee: { name: string; contact: string; relation?: string }): Promise<Nominee>;
   revokeNominee(id: string): Promise<void>;
+  /** The person's age status, and whether a parent or guardian consents for them (Section 9). Needs `children` in the config. */
+  age(): Promise<AgeResponse>;
+  /**
+   * The person says how old they are. They may say they are a child (`adultOn`: the day they turn
+   * 18), or an adult when nothing is recorded yet. A recorded child can't declare themselves an
+   * adult: that answers 409 `age-status-locked`.
+   */
+  declareAge(input: { status: "child" | "adult"; adultOn?: string }): Promise<AgeResponse>;
+  /** The people the signed-in person is a parent or guardian for. */
+  wards(): Promise<Ward<P>[]>;
+  /** Send the details your `verifyGuardian` check needs, e.g. a DigiLocker token. Answers 403 `guardian-verification-failed` if it says no. */
+  verifyWard(wardId: string, details: Record<string, unknown>): Promise<Ward<P>>;
+  /** Consent for a ward, as their checked guardian. */
+  grantForWard(wardId: string, purposes: readonly P[], options?: { language?: NoticeLanguage }): Promise<GrantResponse>;
+  withdrawForWard(wardId: string, purposes: readonly P[]): Promise<WithdrawResponse>;
   /** Staff routes; the API answers 403 unless your `admin` option says the caller is staff. */
   readonly admin: {
     requests(filter?: { status?: RightsRequest["status"]; overdue?: boolean; subjectId?: string }): Promise<RightsRequest[]>;
@@ -154,6 +173,13 @@ export function createClient<P extends string = string>(options: ClientOptions =
     revokeNominee: async (nomineeId) => {
       await call("DELETE", `/nominees${id(nomineeId)}`);
     },
+    age: () => call<AgeResponse>("GET", "/age"),
+    declareAge: (input) => call<AgeResponse>("POST", "/age", { body: { status: input.status, ...(input.adultOn ? { adultOn: input.adultOn } : {}) } }),
+    wards: async () => (await call<WardsResponse<P>>("GET", "/wards")).wards,
+    verifyWard: async (wardId, details) => (await call<VerifyWardResponse<P>>("POST", `/wards${id(wardId)}/verify`, { body: { details } })).ward,
+    grantForWard: (wardId, purposes, o = {}) =>
+      call<GrantResponse>("POST", `/wards${id(wardId)}/consents`, { body: { purposes, ...(o.language ? { language: o.language } : {}) } }),
+    withdrawForWard: (wardId, purposes) => call<WithdrawResponse>("POST", `/wards${id(wardId)}/consents/withdraw`, { body: { purposes } }),
     admin: {
       requests: async (f = {}) =>
         (
@@ -177,7 +203,11 @@ export function createClient<P extends string = string>(options: ClientOptions =
 
 export type {
   AccessSummary,
+  AgeResponse,
   ConsentsResponse,
+  VerifyWardResponse,
+  Ward,
+  WardsResponse,
   GrantResponse,
   LiftObjectionResponse,
   OpenRequestResponse,
