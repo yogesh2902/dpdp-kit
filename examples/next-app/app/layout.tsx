@@ -6,11 +6,14 @@ export const metadata = { title: "Chai & Co", description: "A dpdp-kit example: 
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" data-dpdp-theme="auto">
       <body>
         <header className="shop">
           <a href="/" className="brand">Chai &amp; Co</a>
-          <a href="/privacy">Your privacy</a>
+          <nav>
+            <a href="/family">Family</a>
+            <a href="/privacy">Your privacy</a>
+          </nav>
         </header>
         <main>{children}</main>
       </body>

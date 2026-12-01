@@ -153,3 +153,21 @@ model DpdpBreachNotice {
   @@index([breachId, status, addedAt], map: "dpdp_breach_notices_status_idx")
   @@map("dpdp_breach_notices")
 }
+
+/// dpdp-kit: per-person status (new in 0.7): age and guardian (Section 9), last activity and
+/// inactivity warnings (Rule 8(1)–(2)). Used because the config sets `children` and `inactivity`.
+model DpdpSubject {
+  subjectId    String    @id @map("subject_id")
+  ageStatus    String?   @map("age_status")
+  adultOn      String?   @map("adult_on")
+  guardianId   String?   @map("guardian_id")
+  lastActiveAt DateTime? @map("last_active_at") @db.Timestamptz(6)
+  warnedAt     DateTime? @map("warned_at") @db.Timestamptz(6)
+  data         Json
+  version      Int
+  updatedAt    DateTime  @map("updated_at") @db.Timestamptz(6)
+
+  @@index([guardianId], map: "dpdp_subjects_guardian_idx")
+  @@index([lastActiveAt], map: "dpdp_subjects_active_idx")
+  @@map("dpdp_subjects")
+}

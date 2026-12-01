@@ -1,7 +1,7 @@
-// Chai & Co's mobile app: sign up, then dpdp-kit's consent request with the notice, then the
-// privacy centre, all from dpdp-kit/react-native. It talks to the Next.js example's API with a
+// Chai & Co's mobile app: sign up, the age question (Section 9), then dpdp-kit's consent request
+// with the notice, then the privacy centre, all from dpdp-kit/react-native. It talks to the Next.js example's API with a
 // Bearer token, as a real app would with its own sign-in.
-import { ConsentNotice, DpdpProvider, PrivacyCentre } from "dpdp-kit/react-native";
+import { AgeQuestion, ConsentNotice, DpdpProvider, PrivacyCentre } from "dpdp-kit/react-native";
 import { StatusBar } from "expo-status-bar";
 import { useMemo, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
@@ -10,7 +10,7 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 /** The Next.js example (examples/next-app). The iOS Simulator reaches your Mac as localhost; the Android emulator as 10.0.2.2. */
 const API = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:3103";
 
-type Screen = { name: "sign-up" } | { name: "consent"; token: string } | { name: "privacy"; token: string };
+type Screen = { name: "sign-up" } | { name: "age" | "child" | "consent" | "privacy"; token: string };
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>({ name: "sign-up" });
@@ -27,10 +27,23 @@ export default function App() {
           Chai &amp; Co
         </Text>
         {screen.name === "sign-up" ? (
-          <SignUp onSignedUp={(id) => setScreen({ name: "consent", token: id })} />
+          <SignUp onSignedUp={(id) => setScreen({ name: "age", token: id })} />
         ) : (
           <DpdpProvider key={screen.token} options={options}>
-            {screen.name === "consent" ? (
+            {screen.name === "age" ? (
+              <AgeQuestion theme="auto" onDone={({ status }) => setScreen({ name: status === "child" ? "child" : "consent", token: screen.token })} />
+            ) : screen.name === "child" ? (
+              // A parent or guardian chooses for them, on the web app's Family page (examples/next-app).
+              <View style={styles.signUp}>
+                <Text style={styles.title} accessibilityRole="header">
+                  Ask a parent to finish
+                </Text>
+                <Text style={styles.label}>A parent or guardian chooses what we may use your details for. Ask them to sign in to Chai &amp; Co, open Family and enter this code:</Text>
+                <Text selectable style={styles.code}>
+                  {screen.token}
+                </Text>
+              </View>
+            ) : screen.name === "consent" ? (
               <ConsentNotice theme="auto" onDone={() => setScreen({ name: "privacy", token: screen.token })} />
             ) : (
               <PrivacyCentre theme="auto" />
@@ -92,4 +105,5 @@ const styles = StyleSheet.create({
   button: { alignSelf: "flex-start", backgroundColor: "#b4532a", borderRadius: 999, paddingVertical: 12, paddingHorizontal: 20 },
   buttonText: { color: "#fff", fontWeight: "600", fontSize: 16 },
   error: { color: "#b42318" },
+  code: { fontSize: 16, fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", color: "#1f1d1a" },
 });

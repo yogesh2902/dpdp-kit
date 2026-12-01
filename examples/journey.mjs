@@ -1,9 +1,9 @@
-// A year in the life of a small Indian shop, over HTTP, against either example app.
+// A year in the life of a small Indian shop, then three more, over HTTP, against any of the example apps.
 //
 //   node ../journey.mjs                 # the app must be running on BASE_URL (default :3000)
 //
-// It plays a customer, a support agent and the privacy team, and checks what the law asks for at
-// each step. The app must run with DEMO_CLOCK=1 so the journey can move time forward a year.
+// It plays customers, a parent, a support agent and the privacy team, and checks what the law asks
+// for at each step. The app must run with DEMO_CLOCK=1 so the journey can move time forward a year.
 import assert from "node:assert/strict";
 
 const base = process.env.BASE_URL ?? "http://127.0.0.1:3000";
@@ -29,7 +29,7 @@ const check = (text) => console.log(`   ✔ ${text}`);
 // 1. Two people read the notice and sign up. Asha agrees to promotional SMS; Ravi doesn't.
 step(1, "Sign-up, with consent recorded against the notice they saw (Section 5, Rule 3)");
 const notice = await ok("GET", "/privacy/notice");
-assert.deepEqual(notice.items.map((i) => i.purpose), ["marketing_sms"]);
+assert.deepEqual(notice.items.map((i) => i.purpose), ["marketing_sms", "personalised_offers"]);
 assert.deepEqual(notice.items[0].data.map((d) => d.label), ["Mobile number", "The teas you like"]);
 assert.ok(notice.text.includes("withdraw your consent at any time"));
 const signup = await ok("POST", "/signup", {
@@ -179,5 +179,68 @@ for (const part of ["## Notices shown", "## Consent (Section 6)", "## Rights req
 }
 assert.match(evidence, /consent event\(s\) from 2 person\(s\)/);
 check(`${evidence.split("\n").length} lines of Markdown, from the notice to the breach`);
+
+// 12. A child signs up. Their own consent doesn't count, and targeted offers are refused.
+step(12, "A child signs up: their own consent doesn't count, and targeted offers are barred (Section 9)");
+const anu = (await ok("POST", "/signup", { body: { name: "Anu Kulkarni", phone: "9876500021", email: "anu@example.in", consents: [] } })).id;
+const adultOn = `${new Date().getUTCFullYear() + 12}-04-05`; // the day she turns 18, never her date of birth
+assert.deepEqual(await ok("POST", "/privacy/age", { user: anu, body: { status: "child", adultOn } }), { ageStatus: "child", adultOn, needsGuardian: true });
+assert.deepEqual(await call("POST", "/privacy/consents", { user: anu, body: { purposes: ["marketing_sms"] } }), { status: 403, body: { error: "guardian-required" } });
+assert.deepEqual(await call("POST", "/privacy/consents", { user: anu, body: { purposes: ["personalised_offers"] } }), { status: 403, body: { error: "child-barred" } });
+const picks = await call("POST", "/recommendations", { user: anu });
+assert.equal(picks.status, 403);
+assert.equal(picks.body.reason, "child-barred");
+assert.equal((await call("POST", "/privacy/age", { user: anu, body: { status: "adult" } })).status, 409);
+check("her own consent is refused (guardian-required), targeted offers too (child-barred), and she can't declare herself an adult");
+
+// 13. Her mother links her, is checked, and consents for her.
+step(13, "Her mother is checked (Rule 10) and consents for her; targeted offers stay barred");
+const kavita = (await ok("POST", "/signup", { body: { name: "Kavita Kulkarni", phone: "9876500020", email: "kavita@example.in", consents: [] } })).id;
+await ok("POST", "/privacy/age", { user: kavita, body: { status: "adult" } });
+await ok("POST", "/family/link", { user: kavita, body: { childId: anu } });
+let [ward] = (await ok("GET", "/privacy/wards", { user: kavita })).wards;
+assert.deepEqual([ward.subjectId, ward.kind, ward.verified, ward.refused], [anu, "parent", false, ["personalised_offers"]]);
+assert.deepEqual(await call("POST", `/privacy/wards/${anu}/consents`, { user: kavita, body: { purposes: ["marketing_sms"] } }), { status: 403, body: { error: "guardian-not-verified" } });
+assert.deepEqual(await call("POST", `/privacy/wards/${anu}/verify`, { user: kavita, body: { details: { phone: "9999999999" } } }), { status: 403, body: { error: "guardian-verification-failed" } });
+ward = (await ok("POST", `/privacy/wards/${anu}/verify`, { user: kavita, body: { details: { phone: "9876500020" } } })).ward;
+assert.deepEqual([ward.verified, ward.verifiedBy], [true, "held-records"]);
+assert.deepEqual(await call("POST", `/privacy/wards/${anu}/verify`, { user: ravi, body: { details: { phone: "9876500002" } } }), { status: 404, body: { error: "not-a-ward" } });
+assert.deepEqual(await call("POST", `/privacy/wards/${anu}/consents`, { user: kavita, body: { purposes: ["personalised_offers"] } }), { status: 403, body: { error: "child-barred" } });
+const forAnu = (await ok("POST", `/privacy/wards/${anu}/consents`, { user: kavita, body: { purposes: ["marketing_sms"] } })).event;
+assert.equal(forAnu.evidence["dpdp:guardian"], kavita);
+assert.equal(forAnu.evidence["dpdp:verifiedBy"], "held-records");
+assert.deepEqual(await ok("POST", "/promo", { user: anu }), { sent: true });
+assert.equal((await call("POST", "/recommendations", { user: anu })).body.reason, "child-barred");
+assert.equal((await ok("GET", `/admin/consents/${anu}/verify`)).ok, true);
+check("checked against records the shop holds, her consent counts and is in Anu's hash chain; targeted offers stay barred");
+
+// 14. Three years without a visit (Rule 8(1)): warned, then erased. Vikram comes back in time.
+step(14, "Three years on: inactive customers are warned (Rule 8(2)), and erased unless they come back");
+const neha = (await ok("POST", "/signup", { body: { name: "Neha Sharma", phone: "9876500031", email: "neha@example.in", interests: "darjeeling", consents: ["marketing_sms"] } })).id;
+const vikram = (await ok("POST", "/signup", { body: { name: "Vikram Rao", phone: "9876500032", email: "vikram@example.in", interests: "oolong", consents: ["marketing_sms"] } })).id;
+// The period is three calendar years, from their last visit or 13 May 2027, whichever is later.
+await ok("POST", "/__dev/advance", { body: { days: 3 * 365 - 3 } });
+daily = await ok("POST", "/admin/daily");
+assert.ok(daily.inactivity.warningsDue >= 2, JSON.stringify(daily.inactivity));
+assert.equal(daily.inactivity.scheduled, 0, "no erasure without a warning");
+const { warned } = await ok("POST", "/admin/inactivity/warn");
+assert.ok(warned.includes(neha) && warned.includes(vikram));
+check(`daily() found ${daily.inactivity.warningsDue} warnings due; the shop sent them and recorded it`);
+await ok("POST", "/signin", { user: vikram });
+assert.equal((await ok("GET", `/admin/inactivity/${vikram}`)).state, "active");
+assert.equal((await ok("GET", `/admin/inactivity/${neha}`)).state, "warned");
+check("Vikram signed in: his warning no longer counts and his clock starts again");
+await ok("POST", "/__dev/advance", { body: { days: 5 } });
+daily = await ok("POST", "/admin/daily");
+assert.ok(daily.inactivity.scheduled >= 1, JSON.stringify(daily.inactivity));
+daily = await ok("POST", "/admin/daily"); // the retention runner carries out the erasure
+assert.deepEqual(daily.retention.failed, [], JSON.stringify(daily.retention.failed));
+const nehaNow = await ok("GET", `/support/users/${neha}`, { staff: "support:priya" });
+assert.equal(nehaNow.interests ?? null, null, "what she shared for offers is erased");
+assert.equal(nehaNow.phone, "9876500031", "what she needs to sign in stays (keep: account)");
+assert.equal(nehaNow.name, "Neha Sharma");
+assert.equal((await ok("GET", `/support/users/${vikram}`, { staff: "support:priya" })).interests, "oolong");
+assert.equal((await ok("GET", `/admin/inactivity/${vikram}`)).state, "active");
+check("48 hours after the warning, Neha's other data is erased and her account kept; Vikram's data is untouched");
 
 console.log("\nThe whole journey passed.");

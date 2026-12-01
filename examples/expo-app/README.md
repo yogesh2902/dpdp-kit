@@ -1,6 +1,6 @@
 # Chai & Co on Expo (React Native)
 
-The shop's mobile app: sign up, then dpdp-kit's consent request with the notice, then the privacy centre, from `dpdp-kit/react-native`. It calls the [Next.js example](../next-app/)'s API with a Bearer token, the way a mobile app calls its own backend.
+The shop's mobile app: sign up, the age question, then dpdp-kit's consent request with the notice, then the privacy centre, from `dpdp-kit/react-native`. Someone under 18 gets a code for a parent, who chooses for them on the [Next.js example](../next-app/)'s Family page. It calls the [Next.js example](../next-app/)'s API with a Bearer token, the way a mobile app calls its own backend.
 
 ```bash
 # 1. The API: the Next.js example

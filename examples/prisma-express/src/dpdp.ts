@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { createDpdp } from "dpdp-kit";
+import { createDpdp, type VerifyGuardianInput, type VerifyGuardianResult } from "dpdp-kit";
 import { prismaData, prismaSchema, prismaStore } from "dpdp-kit/prisma";
 import config from "../dpdp.config.js";
 import { prisma } from "./db.js";
@@ -30,5 +30,18 @@ export const dpdp = createDpdp({
       },
     },
   },
+  verifyGuardian,
   ...(process.env.DEMO_CLOCK === "1" ? { now: () => new Date(Date.now() + offsetMs) } : {}),
 });
+
+// Rule 10: check that the person who says they're the parent is an identifiable adult. This demo
+// uses records the shop already holds ("held-records"): they told us they're 18 or over, and the
+// mobile number they type matches their account. A real app relies on details it can trust, such
+// as a KYC record, or a DigiLocker token ("virtual-token"). The check never shows that they are
+// the child's parent: that's for your own process, before you call guardians.link().
+async function verifyGuardian({ guardianId, details }: VerifyGuardianInput): Promise<VerifyGuardianResult> {
+  const parent = await prisma.user.findUnique({ where: { id: guardianId } });
+  const adult = (await dpdp.guardians.status(guardianId)).ageStatus === "adult";
+  if (parent && adult && details.phone === parent.phone) return { ok: true, method: "held-records" };
+  return { ok: false, reason: "details don't match our records" };
+}

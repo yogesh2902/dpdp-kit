@@ -17,6 +17,16 @@ npm start
 - [`src/dpdp.ts`](src/dpdp.ts) sets up dpdp-kit: `prismaStore` for its records, and `prismaData` for your tables.
 - [`src/server.ts`](src/server.ts) is the API: sign-up with consent, the consent guard, access logging, the data summary, withdrawal, deletion, grievances and breaches.
 
+## Children and inactivity (new in 0.7)
+
+The config sets `children` and `inactivity`, so dpdp-kit keeps one row per person in `dpdp_subjects` (the `DpdpSubject` model in `prisma/schema.prisma`; `npm run db:push` creates it).
+
+- **Children (Section 9).** A person can say they're under 18 (`POST /privacy/age`). Their own consent doesn't count. A parent links them (`POST /family/link`), is checked by `verifyGuardian` in `src/dpdp.ts`, and chooses for them at `/privacy/wards`. `personalised_offers` is marked `tracking: "targeted-advertising"`, so `/recommendations` refuses it for a child even with a parent's consent.
+- **The check is a demo.** It accepts a parent who said they're 18 or over and types the mobile number on their account ("held-records"). A real app uses details it can trust, or a DigiLocker token. The check shows the parent is an identifiable adult (Rule 10). It doesn't show they are the child's parent: decide that in your own process before you link them.
+- **Inactivity (Rule 8(1)–(2)).** `POST /signin` and sign-up call `dpdp.activity.touch()`. `POST /admin/inactivity/warn` logs the warnings that are due and records them with `markWarned()`; a real app sends them by email or SMS. 48 hours later `daily()` erases everything except what the account needs (`keep: ["account"]`).
+
+`npm run audit` warns that `account` and `order_sms` are legitimate uses that may reach children (`child-legitimate-use`). That's on purpose: see [Children](https://dpdp-kit.js.org/docs/children/#legitimate-uses).
+
 ## Two things this example gets right
 
 - **`NOT NULL` columns say what erasing writes.** Erasing `email` to null would fail, so the config writes `erased-<id>@invalid` instead. `npm run audit` refuses a config that would fail, so the mistake is caught now rather than a year from now, when the erasure runs.

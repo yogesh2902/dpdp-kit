@@ -19,10 +19,12 @@ Each one shows the whole of dpdp-kit in about 150 lines of app code:
 - **Grievances** come with their 90-day deadline (Rule 14(3)).
 - **Breach records:** a compromised support account, the people it read found from the access log, and the 72-hour Board report (Rule 7).
 - **`npm run audit`** checks the data map against the schema, and fails when someone adds an unmapped personal field.
+- **Children (Section 9, new in 0.7):** a child's own consent doesn't count, a parent is checked before choosing for them, and targeted offers are refused for children.
+- **Inactivity erasure (Rule 8(1)–(2), new in 0.7):** people who haven't been back for three years are warned, then their data is erased except what their account needs.
 
 ## The journey
 
-[`journey.mjs`](journey.mjs) plays a customer, a support agent and the privacy team through a year of that shop, over HTTP, and checks what the law asks for at each step. CI runs it against all three apps on every change, using the packed npm package, a Postgres server in IST, MongoDB 8 and SQLite.
+[`journey.mjs`](journey.mjs) plays customers, a parent, a support agent and the privacy team through a year of that shop, then three more for inactivity erasure, over HTTP, and checks what the law asks for at each step. CI runs it against all three apps on every change, using the packed npm package, a Postgres server in IST, MongoDB 8 and SQLite.
 
 ```bash
 cd prisma-express        # or mongoose-express, or next-app (npm run build first)

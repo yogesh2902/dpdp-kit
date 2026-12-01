@@ -1,7 +1,7 @@
 // The shop's own API, the same as the Express examples: sign-up, orders, a promo that needs
 // consent, account deletion, support reads that are logged, and the privacy team's tools.
 import { randomUUID } from "node:crypto";
-import { CONSENT_REQUIRED_BODY, DpdpError, formatEvidence } from "dpdp-kit";
+import { CONSENT_REQUIRED_BODY, DpdpError, formatEvidence, type InactiveCursor } from "dpdp-kit";
 import { staffId, userId } from "../../lib/auth";
 import { db } from "../../lib/db";
 import { dpdp, offset, processorCalls } from "../../lib/dpdp";
@@ -19,6 +19,7 @@ async function route(req: Request, parts: string[]): Promise<Response> {
     const { name, phone, email, city, interests, consents = [] } = body;
     const id = randomUUID();
     db().prepare("INSERT INTO users (id, name, phone, email, city, interests) VALUES (?, ?, ?, ?, ?, ?)").run(id, name, phone, email, city || null, interests || null); // an empty field holds nothing
+    await dpdp.activity.touch(id); // signing up is approaching you (Rule 8(1))
     // Section 6: record what they agreed to, against the notice they saw (kept as proof).
     const event = consents.length > 0 ? await dpdp.consent.grant(id, consents, { channel: "web", evidence: { userAgent: req.headers.get("user-agent") ?? "" } }) : undefined;
     const res = json({ id, noticeVersion: event?.noticeVersion }, 201);
@@ -36,6 +37,29 @@ async function route(req: Request, parts: string[]): Promise<Response> {
     return json({ sent: true });
   }
   if (is("POST", "me", "delete")) return json({ scheduled: (await dpdp.erasure.deleteAccount(userId(req)!)).tasks.length });
+  // The demo's sign-in: a real app checks a password or a one-time code here. Signing in is the
+  // person coming back, so it counts as activity for inactivity erasure (Rule 8(1)).
+  if (is("POST", "signin")) {
+    await dpdp.activity.touch(userId(req)!);
+    return json({ ok: true });
+  }
+  // Section 9: a parent links their child's account with the code the child's sign-up showed. How
+  // you accept that someone is the parent is your own process: dpdp-kit's check (Rule 10) only
+  // shows they are an identifiable adult. They then verify and choose on /family.
+  if (is("POST", "family", "link")) return json(await dpdp.guardians.link(String(body.childId), userId(req)!, { kind: "parent" }));
+  // The names of the parent's children, from the shop's own table, for the Family page's headings.
+  if (is("GET", "family", "names")) {
+    const wards = await dpdp.guardians.wards(userId(req)!);
+    const name = db().prepare("SELECT name FROM users WHERE id = ?");
+    return json(Object.fromEntries(wards.map((w) => [w.subjectId, (name.get(w.subjectId) as { name?: string } | undefined)?.name ?? "your child"])));
+  }
+  // Teas picked from what the person browses: targeted advertising, refused for children (Section 9(3)).
+  if (is("POST", "recommendations")) {
+    const who = userId(req);
+    const check = who ? await dpdp.consent.check(who, "personalised_offers") : ({ allowed: false, reason: "not-granted" } as const);
+    if (!check.allowed) return json(CONSENT_REQUIRED_BODY("personalised_offers", check.reason === "not-granted" ? undefined : check.reason), 403);
+    return json({ teas: ["Nilgiri Frost", "Assam Gold"] });
+  }
 
   // ---- Support and the privacy team ----
   // Rule 6(1)(c): every read of a customer's record is logged with who, why and what.
@@ -56,6 +80,22 @@ async function route(req: Request, parts: string[]): Promise<Response> {
   if (is("POST", "admin", "breaches", ":id", "board-notified")) return json(await dpdp.breach.boardNotified(parts[2]!));
   if (is("POST", "admin", "breaches", ":id", "notified")) return json({ marked: await dpdp.breach.markNotified(parts[2]!, body.subjectIds, { channel: body.channel }) });
   if (is("GET", "admin", "consents", ":id", "verify")) return json(await dpdp.consent.verify(parts[2]!));
+  // Rule 8(2): warn people before inactivity erasure. A real app sends the drafted notice by email
+  // or SMS, in the person's language; here it's logged. Run it daily, after dpdp.daily().
+  if (is("POST", "admin", "inactivity", "warn")) {
+    const warned: string[] = [];
+    let after: InactiveCursor | undefined;
+    for (;;) {
+      const batch = await dpdp.inactivity.pending(100, after);
+      if (batch.length === 0) break;
+      for (const w of batch) console.log(`Inactivity warning to ${w.subjectId}: ${w.notice.text.split("\n")[0]}`);
+      await dpdp.inactivity.markWarned(batch.map((w) => w.subjectId), { channel: "email" });
+      warned.push(...batch.map((w) => w.subjectId));
+      after = batch.at(-1);
+    }
+    return json({ warned });
+  }
+  if (is("GET", "admin", "inactivity", ":id")) return json(await dpdp.inactivity.status(parts[2]!));
   // The evidence report, as Markdown: what the config declares and what the records show.
   if (is("GET", "admin", "evidence")) {
     const from = new URL(req.url).searchParams.get("from");

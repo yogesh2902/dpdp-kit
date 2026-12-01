@@ -1,5 +1,5 @@
 // Chai & Co's API. The x-user-id and x-staff-id headers stand in for your own authentication.
-import { DpdpError, formatEvidence } from "dpdp-kit";
+import { DpdpError, formatEvidence, type InactiveCursor } from "dpdp-kit";
 import { dpdpRouter, logAccess, requireConsent } from "dpdp-kit/express";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { prisma } from "./db.js";
@@ -15,6 +15,7 @@ const staffId = (req: Request) => req.header("x-staff-id");
 app.post("/signup", async (req, res) => {
   const { name, phone, email, city, interests, consents = [] } = req.body;
   const user = await prisma.user.create({ data: { name, phone, email, city, interests } });
+  await dpdp.activity.touch(String(user.id)); // signing up is approaching you (Rule 8(1))
   // Section 6: record what they agreed to. With notice in the config, the event records the
   // version of the notice they saw (GET /privacy/notice), and the notice is kept as proof.
   const event =
@@ -41,6 +42,25 @@ app.post("/promo", requireConsent(dpdp, "marketing_sms", { subject: userId }), (
 app.post("/me/delete", async (req, res) => {
   const { tasks } = await dpdp.erasure.deleteAccount(userId(req)!);
   res.json({ scheduled: tasks.length });
+});
+
+// The demo's sign-in: a real app checks a password or a one-time code here. Signing in is the
+// person coming back, so it counts as activity for inactivity erasure (Rule 8(1)).
+app.post("/signin", async (req, res) => {
+  await dpdp.activity.touch(userId(req)!);
+  res.json({ ok: true });
+});
+
+// Section 9: a parent links their child's account; the child's sign-up shows them the code. How
+// you accept that someone is the parent is your own process: dpdp-kit's check (Rule 10) only shows
+// they are an identifiable adult. They then verify and choose at /privacy/wards.
+app.post("/family/link", async (req, res) => {
+  res.json(await dpdp.guardians.link(req.body.childId, userId(req)!, { kind: "parent" }));
+});
+
+// Teas picked from what the person browses: targeted advertising, refused for children (Section 9(3)).
+app.post("/recommendations", requireConsent(dpdp, "personalised_offers", { subject: userId }), (_req, res) => {
+  res.json({ teas: ["Nilgiri Frost", "Assam Gold"] });
 });
 
 // ---- Support and the privacy team ----
@@ -80,6 +100,26 @@ app.post("/admin/breaches/:id/board-notified", async (req, res) => {
 
 app.post("/admin/breaches/:id/notified", async (req, res) => {
   res.json({ marked: await dpdp.breach.markNotified(req.params.id, req.body.subjectIds, { channel: req.body.channel }) });
+});
+
+// Rule 8(2): warn people before inactivity erasure. A real app sends the drafted notice by email or
+// SMS, in the person's language; here it's logged. Run it daily, after dpdp.daily().
+app.post("/admin/inactivity/warn", async (_req, res) => {
+  const warned: string[] = [];
+  let after: InactiveCursor | undefined;
+  for (;;) {
+    const batch = await dpdp.inactivity.pending(100, after);
+    if (batch.length === 0) break;
+    for (const w of batch) console.log(`Inactivity warning to ${w.subjectId}: ${w.notice.text.split("\n")[0]}`);
+    await dpdp.inactivity.markWarned(batch.map((w) => w.subjectId), { channel: "email" });
+    warned.push(...batch.map((w) => w.subjectId));
+    after = batch.at(-1);
+  }
+  res.json({ warned });
+});
+
+app.get("/admin/inactivity/:id", async (req, res) => {
+  res.json(await dpdp.inactivity.status(req.params.id));
 });
 
 app.get("/admin/consents/:id/verify", async (req, res) => {

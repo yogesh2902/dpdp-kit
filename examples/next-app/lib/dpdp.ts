@@ -1,7 +1,7 @@
-import { createDpdp, type Dpdp } from "dpdp-kit";
+import { createDpdp, type Dpdp, type VerifyGuardianInput, type VerifyGuardianResult } from "dpdp-kit";
 import { sqliteData, sqliteStore } from "dpdp-kit/sqlite";
 import config from "../dpdp.config";
-import { query } from "./db";
+import { db, query } from "./db";
 
 type Purpose = keyof typeof config.purposes;
 
@@ -26,6 +26,17 @@ function make() {
           processorCalls.push(`erase:msg91:${subjectId}:${purposes.join(",")}`);
         },
       },
+    },
+    verifyGuardian: async ({ guardianId, details }: VerifyGuardianInput): Promise<VerifyGuardianResult> => {
+      // Rule 10: check that the person who says they're the parent is an identifiable adult. This demo
+      // uses records the shop already holds ("held-records"): they told us they're 18 or over, and the
+      // mobile number they type matches their account. A real app relies on details it can trust, such
+      // as a KYC record, or a DigiLocker token ("virtual-token"). The check never shows that they are
+      // the child's parent: that's for your own process, before you call guardians.link().
+      const parent = db().prepare("SELECT phone FROM users WHERE id = ?").get(guardianId) as { phone: string } | undefined;
+      const adult = (await dpdp.guardians.status(guardianId)).ageStatus === "adult";
+      if (parent && adult && details.phone === parent.phone) return { ok: true, method: "held-records" };
+      return { ok: false, reason: "details don't match our records" };
     },
     ...(process.env.DEMO_CLOCK === "1" ? { now: () => new Date(Date.now() + offset.ms) } : {}),
   });
