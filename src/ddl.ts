@@ -100,8 +100,26 @@ export const PRIVACY_NOTICES_DDL = `CREATE TABLE IF NOT EXISTS dpdp_privacy_noti
   PRIMARY KEY (version, language, kind)
 );`;
 
+/**
+ * Per-person status as plain SQL: age status and guardian (Section 9, Rules 10 and 11), last activity
+ * and inactivity warnings (Rule 8(1)–(2)). Used only when the config sets `children` or `inactivity`.
+ */
+export const SUBJECTS_DDL = `CREATE TABLE IF NOT EXISTS dpdp_subjects (
+  subject_id text PRIMARY KEY,
+  age_status text,
+  adult_on text,
+  guardian_id text,
+  last_active_at timestamptz,
+  warned_at timestamptz,
+  data jsonb NOT NULL,
+  version integer NOT NULL,
+  updated_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS dpdp_subjects_guardian_idx ON dpdp_subjects (guardian_id);
+CREATE INDEX IF NOT EXISTS dpdp_subjects_active_idx ON dpdp_subjects (last_active_at);`;
+
 /** Every dpdp-kit table as plain SQL. */
-export const DPDP_DDL = `${CONSENT_EVENTS_DDL}\n${RECORDS_DDL}\n${ACCESS_LOG_DDL}\n${BREACH_DDL}\n${PRIVACY_NOTICES_DDL}`;
+export const DPDP_DDL = `${CONSENT_EVENTS_DDL}\n${RECORDS_DDL}\n${ACCESS_LOG_DDL}\n${BREACH_DDL}\n${PRIVACY_NOTICES_DDL}\n${SUBJECTS_DDL}`;
 
 /**
  * Upgrades tables created by an earlier version to 0.5: consent events may now record objections
@@ -115,3 +133,11 @@ export const MIGRATE_0_5_DDL = `ALTER TABLE dpdp_consent_events DROP CONSTRAINT 
 ALTER TABLE dpdp_consent_events ADD CONSTRAINT dpdp_consent_events_action_check CHECK (action IN ('grant', 'withdraw', 'object', 'lift-objection')) NOT VALID;
 ALTER TABLE dpdp_consent_events VALIDATE CONSTRAINT dpdp_consent_events_action_check;
 ${PRIVACY_NOTICES_DDL}`;
+
+
+/**
+ * Upgrades tables created by 0.6 or earlier to 0.7: adds `dpdp_subjects`, which children's data and
+ * inactivity erasure need. Nothing else changes, so an app that uses neither can skip it. Safe to run
+ * more than once. From 0.4 or earlier, run `MIGRATE_0_5_DDL` first.
+ */
+export const MIGRATE_0_6_DDL = SUBJECTS_DDL;

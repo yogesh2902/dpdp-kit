@@ -159,3 +159,4 @@ export {
 } from "./retention.js";
 export { type AccessSummary, type Acknowledgement, DEFAULT_RESPONSE_WITHIN, type RightsInfo } from "./rights.js";
 export { formatSafeguards, type Safeguard, type SafeguardStatus, safeguardsReport } from "./safeguards.js";
+export { type AgeStatus, isSubjectStore, type Subject, type SubjectCounts, type SubjectStore, type SubjectWrite } from "./subjects.js";

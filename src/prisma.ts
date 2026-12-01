@@ -10,6 +10,7 @@ import type { DataAccess } from "./data-access.js";
 import { postgresData, postgresStore, type SqlQuery } from "./postgres.js";
 import type { Schema, SchemaColumn, SchemaReference, SchemaTable } from "./schema-check.js";
 import type { DpdpStore } from "./store.js";
+import type { SubjectStore } from "./subjects.js";
 
 export { castType, DPDP_DDL, isUniqueViolation, type SqlQuery } from "./postgres.js";
 
@@ -32,7 +33,7 @@ export const prismaQuery =
  * const dpdp = createDpdp({ config, store: prismaStore(prisma), data: prismaData(prisma, { schema }) });
  * ```
  */
-export function prismaStore(prisma: PrismaLike): DpdpStore & AccessLogStore & BreachStore & NoticeStore & StatsStore {
+export function prismaStore(prisma: PrismaLike): DpdpStore & AccessLogStore & BreachStore & NoticeStore & StatsStore & SubjectStore {
   return postgresStore(prismaQuery(prisma));
 }
 
@@ -301,6 +302,23 @@ model DpdpPrivacyNotice {
 
   @@id([version, language, kind])
   @@map("dpdp_privacy_notices")
+}
+
+/// dpdp-kit: per-person status, for children's data (Section 9) and inactivity erasure (Rule 8(1)).
+model DpdpSubject {
+  subjectId    String    @id @map("subject_id")
+  ageStatus    String?   @map("age_status")
+  adultOn      String?   @map("adult_on")
+  guardianId   String?   @map("guardian_id")
+  lastActiveAt DateTime? @map("last_active_at") @db.Timestamptz(6)
+  warnedAt     DateTime? @map("warned_at") @db.Timestamptz(6)
+  data         Json
+  version      Int
+  updatedAt    DateTime  @map("updated_at") @db.Timestamptz(6)
+
+  @@index([guardianId], map: "dpdp_subjects_guardian_idx")
+  @@index([lastActiveAt], map: "dpdp_subjects_active_idx")
+  @@map("dpdp_subjects")
 }
 
 /// dpdp-kit: each person affected by a breach, and whether they've been told (Rule 7(1)).

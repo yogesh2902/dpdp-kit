@@ -177,7 +177,10 @@ console.log("✔ breach records");
   const kit = createDpdp({ config, store: prismaStore(prisma) });
   await kit.consent.grant("u1", ["promo"]);
   if ((await kit.consent.verify("u1")).ok !== true) fail("prisma store chain");
-  if (prismaSchema(PRISMA_MODELS).tables.length !== 7) fail("PRISMA_MODELS parse");
+  const store = prismaStore(prisma);
+  await store.touchSubject("u1", "2026-12-02T10:00:00.000Z");
+  if ((await store.getSubject("u1"))?.lastActiveAt !== "2026-12-02T10:00:00.000Z") fail("prisma subject store");
+  if (prismaSchema(PRISMA_MODELS).tables.length !== 8) fail("PRISMA_MODELS parse");
   await db.close();
 }
 console.log("✔ dpdp-kit/prisma + dpdp-kit/postgres");

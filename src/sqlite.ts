@@ -36,6 +36,13 @@ import {
   REQUEST_COLUMNS,
   requestFromRow,
   requestValues,
+  SUBJECT_COLUMNS,
+  SUBJECT_WRITE_COLUMNS,
+  SUBJECT_COUNTS_SQL,
+  subjectCountsFromRow,
+  subjectFromRow,
+  subjectWriteValues,
+  WARNED_SQL,
   type Row,
   TASK_COLUMNS,
   taskFromRow,
@@ -43,6 +50,7 @@ import {
 } from "./sql-rows.js";
 import { type StatsStore, statsFromRows, taskCountsFromRows } from "./stats.js";
 import type { DpdpStore } from "./store.js";
+import type { SubjectStore, SubjectWrite } from "./subjects.js";
 
 /**
  * dpdp-kit's tables for SQLite: the same tables as `DPDP_DDL`, with timestamps and JSON as text.
@@ -114,7 +122,7 @@ const KIND = `CASE WHEN action IN ('grant', 'withdraw') THEN 'consent' ELSE 'obj
  *
  * One process writes at a time, as SQLite does; with several servers, use Turso (libsql) or Postgres.
  */
-export function sqliteStore(db: SqliteDatabase): DpdpStore & AccessLogStore & BreachStore & NoticeStore & StatsStore {
+export function sqliteStore(db: SqliteDatabase): DpdpStore & AccessLogStore & BreachStore & NoticeStore & StatsStore & SubjectStore {
   const raw = sqliteQuery(db);
   const query = (sql: string, params: readonly unknown[] = []) => raw(...positional(sql, params));
 
@@ -128,6 +136,12 @@ export function sqliteStore(db: SqliteDatabase): DpdpStore & AccessLogStore & Br
     return results;
   }
   const savedNotice = (r: Row) => ({ notice: json<PrivacyNotice>(r.content), firstShownAt: iso(r.first_shown_at)! });
+  /** Timestamps as `toISOString()` text, so they compare as text in the right order. */
+  const subjectParams = (subject: SubjectWrite, version: number, at: string) => {
+    const values = subjectWriteValues(subject, version, ts(at)!);
+    values[4] = ts(subject.warnedAt);
+    return values;
+  };
 
   return {
     async consentStats(from, to) {
@@ -325,6 +339,46 @@ export function sqliteStore(db: SqliteDatabase): DpdpStore & AccessLogStore & Br
         [breachId],
       );
       return defined<NoticeCounts>({ total: num(r?.total), sent: num(r?.sent), firstSentAt: iso(r?.first), lastSentAt: iso(r?.last) });
+    },
+
+    async getSubject(subjectId) {
+      const [row] = await query(`SELECT ${select(SUBJECT_COLUMNS)} FROM dpdp_subjects WHERE subject_id = $1`, [subjectId]);
+      return row ? subjectFromRow(row) : undefined;
+    },
+    async putSubject(subject, expectedVersion, at) {
+      const rows =
+        expectedVersion === undefined
+          ? await query(`${insertSql("dpdp_subjects", SUBJECT_WRITE_COLUMNS)} ON CONFLICT (subject_id) DO NOTHING RETURNING 1 AS one`, subjectParams(subject, 1, at))
+          : await query(`${updateSql("dpdp_subjects", SUBJECT_WRITE_COLUMNS)} AND version = $${SUBJECT_WRITE_COLUMNS.length + 1} RETURNING 1 AS one`, [
+              ...subjectParams(subject, expectedVersion + 1, at),
+              expectedVersion,
+            ]);
+      return rows.length === 1;
+    },
+    async touchSubject(subjectId, at) {
+      await query(
+        `INSERT INTO dpdp_subjects (subject_id, last_active_at, data, version, updated_at) VALUES ($1, $2, '{}', 1, $2)
+         ON CONFLICT (subject_id) DO UPDATE SET last_active_at = CASE
+           WHEN dpdp_subjects.last_active_at IS NULL OR excluded.last_active_at > dpdp_subjects.last_active_at THEN excluded.last_active_at
+           ELSE dpdp_subjects.last_active_at END`,
+        [subjectId, ts(at)],
+      );
+    },
+    async listInactive(filter) {
+      const rows = await query(
+        `SELECT ${select(SUBJECT_COLUMNS)} FROM dpdp_subjects WHERE last_active_at < $1 AND (CASE WHEN ${WARNED_SQL} THEN 1 ELSE 0 END) = $2
+         ORDER BY last_active_at ASC, subject_id ASC LIMIT $3`,
+        [ts(filter.before), filter.warned ? 1 : 0, filter.limit],
+      );
+      return rows.map(subjectFromRow);
+    },
+    async listWards(guardianId) {
+      const rows = await query(`SELECT ${select(SUBJECT_COLUMNS)} FROM dpdp_subjects WHERE guardian_id = $1 ORDER BY subject_id ASC`, [guardianId]);
+      return rows.map(subjectFromRow);
+    },
+    async countSubjects() {
+      const [r] = await query(SUBJECT_COUNTS_SQL);
+      return subjectCountsFromRow(r);
     },
   };
 }

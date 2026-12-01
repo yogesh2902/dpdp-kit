@@ -30,15 +30,31 @@ import {
   REQUEST_COLUMNS,
   requestFromRow,
   requestValues,
+  SUBJECT_COLUMNS,
+  SUBJECT_WRITE_COLUMNS,
+  subjectCountsFromRow,
+  subjectFromRow,
+  subjectWriteValues,
   TASK_COLUMNS,
   taskFromRow,
   taskValues,
 } from "./sql-rows.js";
 import type { DpdpStore } from "./store.js";
+import type { SubjectStore } from "./subjects.js";
 
 export { isUniqueViolation } from "./sql-rows.js";
 
-export { ACCESS_LOG_DDL, BREACH_DDL, CONSENT_EVENTS_DDL, DPDP_DDL, MIGRATE_0_5_DDL, PRIVACY_NOTICES_DDL, RECORDS_DDL } from "./ddl.js";
+export {
+  ACCESS_LOG_DDL,
+  BREACH_DDL,
+  CONSENT_EVENTS_DDL,
+  DPDP_DDL,
+  MIGRATE_0_5_DDL,
+  MIGRATE_0_6_DDL,
+  PRIVACY_NOTICES_DDL,
+  RECORDS_DDL,
+  SUBJECTS_DDL,
+} from "./ddl.js";
 
 /**
  * Runs one parameterised SQL statement (`$1`, `$2`… placeholders) and resolves with its rows.
@@ -80,6 +96,9 @@ const REQUEST_SELECT = selectList(REQUEST_COLUMNS);
 const TASK_SELECT = selectList(TASK_COLUMNS);
 const ACCESS_SELECT = selectList(ACCESS_COLUMNS);
 const NOTICE_SELECT = selectList(NOTICE_COLUMNS);
+const SUBJECT_SELECT = selectList(SUBJECT_COLUMNS);
+/** Whether the row's inactivity warning still counts: given after their last activity. */
+const WARNED = `(warned_at IS NOT NULL AND (last_active_at IS NULL OR warned_at > last_active_at))`;
 
 /** Tasks a runner may pick up now (see `TaskStore.dueTasks`): $1 now, $2 staleBefore, $3 maxAttempts. */
 const RUNNABLE = `due_at <= $1::timestamptz AND (status = 'pending' OR (status = 'failed' AND attempts < $3::int) OR (status = 'running' AND claimed_at < $2::timestamptz))`;
@@ -119,7 +138,7 @@ const accessParams = (f: AccessFilter) => [f.subjectId ?? null, f.actor ?? null,
  * const store = postgresStore(async (text, params) => (await pool.query(text, [...params])).rows);
  * ```
  */
-export function postgresStore(query: SqlQuery): DpdpStore & AccessLogStore & BreachStore & NoticeStore & StatsStore {
+export function postgresStore(query: SqlQuery): DpdpStore & AccessLogStore & BreachStore & NoticeStore & StatsStore & SubjectStore {
   const NOTICE_ROW = `content, ${utc("first_shown_at")} AS first_shown_at`;
   const savedNotice = (r: Record<string, unknown>) => ({
     notice: (typeof r.content === "string" ? JSON.parse(r.content) : r.content) as PrivacyNotice,
@@ -297,6 +316,49 @@ export function postgresStore(query: SqlQuery): DpdpStore & AccessLogStore & Bre
         [breachId],
       );
       return defined<NoticeCounts>({ total: num(r?.total), sent: num(r?.sent), firstSentAt: iso(r?.first), lastSentAt: iso(r?.last) });
+    },
+
+    async getSubject(subjectId) {
+      const [row] = await query(`SELECT ${SUBJECT_SELECT} FROM dpdp_subjects WHERE subject_id = $1::text`, [subjectId]);
+      return row ? subjectFromRow(row) : undefined;
+    },
+    async putSubject(subject, expectedVersion, at) {
+      const rows =
+        expectedVersion === undefined
+          ? await query(`${insertSql("dpdp_subjects", SUBJECT_WRITE_COLUMNS)} ON CONFLICT (subject_id) DO NOTHING RETURNING 1 AS one`, subjectWriteValues(subject, 1, at))
+          : await query(`${updateSql("dpdp_subjects", SUBJECT_WRITE_COLUMNS)} AND version = $${SUBJECT_WRITE_COLUMNS.length + 1}::int RETURNING 1 AS one`, [
+              ...subjectWriteValues(subject, expectedVersion + 1, at),
+              expectedVersion,
+            ]);
+      return rows.length === 1;
+    },
+    async touchSubject(subjectId, at) {
+      await query(
+        `INSERT INTO dpdp_subjects (subject_id, last_active_at, data, version, updated_at) VALUES ($1::text, $2::timestamptz, '{}'::jsonb, 1, $2::timestamptz)
+         ON CONFLICT (subject_id) DO UPDATE SET last_active_at = GREATEST(dpdp_subjects.last_active_at, EXCLUDED.last_active_at)`,
+        [subjectId, at],
+      );
+    },
+    async listInactive(filter) {
+      const rows = await query(
+        `SELECT ${SUBJECT_SELECT} FROM dpdp_subjects WHERE last_active_at < $1::timestamptz AND ${WARNED} = $2::boolean
+         ORDER BY last_active_at ASC, subject_id ASC LIMIT $3::int`,
+        [filter.before, filter.warned, filter.limit],
+      );
+      return rows.map(subjectFromRow);
+    },
+    async listWards(guardianId) {
+      const rows = await query(`SELECT ${SUBJECT_SELECT} FROM dpdp_subjects WHERE guardian_id = $1::text ORDER BY subject_id ASC`, [guardianId]);
+      return rows.map(subjectFromRow);
+    },
+    async countSubjects() {
+      const [r] = await query(
+        `SELECT count(*) AS total, count(*) FILTER (WHERE age_status = 'adult') AS adult, count(*) FILTER (WHERE age_status = 'child') AS child,
+                count(*) FILTER (WHERE age_status = 'guarded-adult') AS guarded, count(*) FILTER (WHERE ${WARNED}) AS warned
+         FROM dpdp_subjects`,
+        [],
+      );
+      return subjectCountsFromRow(r);
     },
   };
 }

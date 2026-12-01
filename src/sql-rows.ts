@@ -5,6 +5,7 @@ import type { Breach, BreachNotice } from "./breach.js";
 import type { NoticeLanguage } from "./languages.js";
 import type { ErasureTask, RightsRequest } from "./records.js";
 import type { ConsentEvent } from "./store.js";
+import type { AgeStatus, Subject, SubjectWrite } from "./subjects.js";
 
 export type Row = Record<string, unknown>;
 /** Columns with their Postgres types; the SQLite and MySQL stores use the names. */
@@ -146,7 +147,47 @@ export const NOTICE_COLUMNS: Columns = [
   ["breach_id", "text"], ["subject_id", "text"], ["status", "text"], ["added_at", "timestamptz"], ["sent_at", "timestamptz"], ["channel", "text"],
 ];
 
+export const SUBJECT_COLUMNS: Columns = [
+  ["subject_id", "text"], ["age_status", "text"], ["adult_on", "text"], ["guardian_id", "text"], ["last_active_at", "timestamptz"],
+  ["warned_at", "timestamptz"], ["data", "jsonb"], ["version", "int"], ["updated_at", "timestamptz"],
+];
+/** The columns `putSubject` writes, in `SUBJECT_COLUMNS` order without `last_active_at`. */
+export const SUBJECT_WRITE_COLUMNS: Columns = SUBJECT_COLUMNS.filter(([c]) => c !== "last_active_at");
+export const subjectWriteValues = (s: SubjectWrite, version: number, at: string): unknown[] => [
+  s.subjectId, s.ageStatus ?? null, s.adultOn ?? null, s.guardianId ?? null, s.warnedAt ?? null, JSON.stringify(s.data ?? {}), version, at,
+];
+export const subjectFromRow = (r: Row): Subject =>
+  defined<Subject>({
+    subjectId: String(r.subject_id),
+    ageStatus: optText(r.age_status) as AgeStatus | undefined,
+    adultOn: optText(r.adult_on),
+    guardianId: optText(r.guardian_id),
+    lastActiveAt: iso(r.last_active_at),
+    warnedAt: iso(r.warned_at),
+    data: json<Record<string, unknown>>(r.data) ?? {},
+    version: num(r.version),
+    updatedAt: iso(r.updated_at),
+  });
+/** `countSubjects` from one row of counts (`total`, `adult`, `child`, `guarded`, `warned`). */
+export const subjectCountsFromRow = (r: Row | undefined) => {
+  const total = num(r?.total);
+  const adult = num(r?.adult);
+  const child = num(r?.child);
+  const guardedAdult = num(r?.guarded);
+  return { total, adult, child, guardedAdult, unknown: total - adult - child - guardedAdult, warned: num(r?.warned) };
+};
+
 // ---- Statements shared by the SQLite and MySQL stores (written with $1, $2…) ----
+
+/** Whether a `dpdp_subjects` row's inactivity warning still counts: given after their last activity. */
+export const WARNED_SQL = `(warned_at IS NOT NULL AND (last_active_at IS NULL OR warned_at > last_active_at))`;
+/** `countSubjects` as one row, read by `subjectCountsFromRow`. */
+export const SUBJECT_COUNTS_SQL = `SELECT count(*) AS total,
+  COALESCE(SUM(CASE WHEN age_status = 'adult' THEN 1 ELSE 0 END), 0) AS adult,
+  COALESCE(SUM(CASE WHEN age_status = 'child' THEN 1 ELSE 0 END), 0) AS child,
+  COALESCE(SUM(CASE WHEN age_status = 'guarded-adult' THEN 1 ELSE 0 END), 0) AS guarded,
+  COALESCE(SUM(CASE WHEN ${WARNED_SQL} THEN 1 ELSE 0 END), 0) AS warned
+FROM dpdp_subjects`;
 
 /**
  * The statements use `$1`, `$2`… so a value can appear twice; SQLite and MySQL drivers take `?`, so

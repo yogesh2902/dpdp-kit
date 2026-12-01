@@ -36,12 +36,20 @@ import {
   requestFromRow,
   requestValues,
   type Row,
+  SUBJECT_COLUMNS,
+  SUBJECT_WRITE_COLUMNS,
+  SUBJECT_COUNTS_SQL,
+  subjectCountsFromRow,
+  subjectFromRow,
+  subjectWriteValues,
+  WARNED_SQL,
   TASK_COLUMNS,
   taskFromRow,
   taskValues,
 } from "./sql-rows.js";
 import { type StatsStore, statsFromRows, taskCountsFromRows } from "./stats.js";
 import type { DpdpStore } from "./store.js";
+import type { SubjectStore } from "./subjects.js";
 
 /**
  * dpdp-kit's tables for MySQL 8 (InnoDB, utf8mb4): the same tables as `DPDP_DDL`, with JSON
@@ -137,6 +145,19 @@ CREATE TABLE IF NOT EXISTS dpdp_privacy_notices (
   content json NOT NULL,
   first_shown_at datetime(3) NOT NULL,
   PRIMARY KEY (version, language, kind)
+);
+CREATE TABLE IF NOT EXISTS dpdp_subjects (
+  subject_id varchar(255) NOT NULL PRIMARY KEY,
+  age_status varchar(32),
+  adult_on varchar(10),
+  guardian_id varchar(255),
+  last_active_at datetime(3),
+  warned_at datetime(3),
+  data json NOT NULL,
+  version int NOT NULL,
+  updated_at datetime(3) NOT NULL,
+  INDEX dpdp_subjects_guardian_idx (guardian_id),
+  INDEX dpdp_subjects_active_idx (last_active_at)
 );`;
 
 /** What a statement answers: rows for a SELECT, or how many rows a write affected. */
@@ -197,7 +218,7 @@ const KIND = `CASE WHEN e.action IN ('grant', 'withdraw') THEN 'consent' ELSE 'o
  * With Prisma: `mysqlStore((sql, params) => /^\s*(SELECT|WITH)/i.test(sql) ? prisma.$queryRawUnsafe(sql, ...params)
  * : prisma.$executeRawUnsafe(sql, ...params).then((affectedRows) => ({ affectedRows })))`.
  */
-export function mysqlStore(db: MysqlDatabase): DpdpStore & AccessLogStore & BreachStore & NoticeStore & StatsStore {
+export function mysqlStore(db: MysqlDatabase): DpdpStore & AccessLogStore & BreachStore & NoticeStore & StatsStore & SubjectStore {
   const raw = mysqlQuery(db);
   const query = (sql: string, params: readonly unknown[] = []) => raw(...positional(sql, params));
   const rows = async (sql: string, params: readonly unknown[] = []) => rowsOf(await query(sql, params));
@@ -453,6 +474,51 @@ export function mysqlStore(db: MysqlDatabase): DpdpStore & AccessLogStore & Brea
         [breachId],
       );
       return defined<NoticeCounts>({ total: num(r?.total), sent: num(r?.sent), firstSentAt: iso(r?.first), lastSentAt: iso(r?.last) });
+    },
+
+    async getSubject(subjectId) {
+      const [row] = await rows(`SELECT ${select(SUBJECT_COLUMNS)} FROM dpdp_subjects WHERE subject_id = $1`, [subjectId]);
+      return row ? subjectFromRow(row) : undefined;
+    },
+    async putSubject(subject, expectedVersion, at) {
+      const values = asDb(SUBJECT_WRITE_COLUMNS, subjectWriteValues(subject, (expectedVersion ?? 0) + 1, at));
+      if (expectedVersion === undefined) {
+        // A plain INSERT, as for notices: INSERT IGNORE would also store a too-long value cut short.
+        try {
+          await query(insertSql("dpdp_subjects", SUBJECT_WRITE_COLUMNS), values);
+          return true;
+        } catch (err) {
+          if (isUniqueViolation(err)) return false;
+          throw err;
+        }
+      }
+      const r = await query(`${updateSql("dpdp_subjects", SUBJECT_WRITE_COLUMNS)} AND version = $${SUBJECT_WRITE_COLUMNS.length + 1}`, [...values, expectedVersion]);
+      return affected(r) === 1;
+    },
+    async touchSubject(subjectId, at) {
+      // VALUES() rather than a row alias, so MariaDB runs it too.
+      await query(
+        `INSERT INTO dpdp_subjects (subject_id, last_active_at, data, version, updated_at) VALUES ($1, $2, '{}', 1, $2)
+         ON DUPLICATE KEY UPDATE last_active_at = CASE
+           WHEN last_active_at IS NULL OR VALUES(last_active_at) > last_active_at THEN VALUES(last_active_at) ELSE last_active_at END`,
+        [subjectId, dt(at)],
+      );
+    },
+    async listInactive(filter) {
+      return (
+        await rows(
+          `SELECT ${select(SUBJECT_COLUMNS)} FROM dpdp_subjects WHERE last_active_at < $1 AND (CASE WHEN ${WARNED_SQL} THEN 1 ELSE 0 END) = $2
+           ORDER BY last_active_at ASC, subject_id ASC LIMIT $3`,
+          [dt(filter.before), filter.warned ? 1 : 0, filter.limit],
+        )
+      ).map(subjectFromRow);
+    },
+    async listWards(guardianId) {
+      return (await rows(`SELECT ${select(SUBJECT_COLUMNS)} FROM dpdp_subjects WHERE guardian_id = $1 ORDER BY subject_id ASC`, [guardianId])).map(subjectFromRow);
+    },
+    async countSubjects() {
+      const [r] = await rows(SUBJECT_COUNTS_SQL);
+      return subjectCountsFromRow(r);
     },
   };
 }

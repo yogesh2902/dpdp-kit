@@ -5,6 +5,7 @@ import type { NoticeLanguage } from "./languages.js";
 import type { NoticeStore, SavedNotice } from "./notice.js";
 import { type StatsStore, statsFromEvents } from "./stats.js";
 import { type ErasureTask, isRunnable, type RequestStore, type RightsRequest, type TaskStore } from "./records.js";
+import { byActivity, type Subject, type SubjectStore, warnedSinceActive } from "./subjects.js";
 
 /**
  * - `grant` / `withdraw`: consent for consent purposes (Section 6).
@@ -61,7 +62,8 @@ export function memoryStore(): DpdpStore &
   AccessLogStore &
   BreachStore &
   NoticeStore &
-  StatsStore & {
+  StatsStore &
+  SubjectStore & {
     readonly all: Map<string, ConsentEvent[]>;
     readonly requests: Map<string, RightsRequest>;
     readonly tasks: Map<string, ErasureTask>;
@@ -69,7 +71,9 @@ export function memoryStore(): DpdpStore &
     readonly breaches: Map<string, Breach>;
     readonly notices: Map<string, BreachNotice>;
     readonly privacyNotices: Map<string, SavedNotice>;
+    readonly subjects: Map<string, Subject>;
   } {
+  const subjects = new Map<string, Subject>();
   const privacyNotices = new Map<string, SavedNotice>();
   const privacyKey = (version: string, language: string, kind: string) => `${version}\u0000${language}\u0000${kind}`;
   const all = new Map<string, ConsentEvent[]>();
@@ -89,6 +93,52 @@ export function memoryStore(): DpdpStore &
     breaches,
     notices,
     privacyNotices,
+    subjects,
+
+    async getSubject(subjectId) {
+      const s = subjects.get(subjectId);
+      return s && structuredClone(s);
+    },
+    async putSubject(subject, expectedVersion, at) {
+      const stored = subjects.get(subject.subjectId);
+      if (expectedVersion === undefined ? stored !== undefined : stored?.version !== expectedVersion) return false;
+      // Only the columns `putSubject` writes, even if the caller passed a whole row.
+      const { lastActiveAt: _active, version: _version, updatedAt: _updated, ...write } = structuredClone(subject) as Subject;
+      const next: Subject = { ...write, version: (stored?.version ?? 0) + 1, updatedAt: at };
+      if (stored?.lastActiveAt !== undefined) next.lastActiveAt = stored.lastActiveAt;
+      subjects.set(subject.subjectId, next);
+      return true;
+    },
+    async touchSubject(subjectId, at) {
+      const stored = subjects.get(subjectId);
+      if (!stored) subjects.set(subjectId, { subjectId, lastActiveAt: at, data: {}, version: 1, updatedAt: at });
+      else if (stored.lastActiveAt === undefined || Date.parse(at) > Date.parse(stored.lastActiveAt)) stored.lastActiveAt = at;
+    },
+    async listInactive(filter) {
+      return [...subjects.values()]
+        .filter((s) => s.lastActiveAt !== undefined && Date.parse(s.lastActiveAt) < Date.parse(filter.before) && warnedSinceActive(s) === filter.warned)
+        .sort(byActivity)
+        .slice(0, filter.limit)
+        .map((s) => structuredClone(s));
+    },
+    async listWards(guardianId) {
+      return [...subjects.values()]
+        .filter((s) => s.guardianId === guardianId)
+        .sort((a, b) => (a.subjectId < b.subjectId ? -1 : a.subjectId > b.subjectId ? 1 : 0))
+        .map((s) => structuredClone(s));
+    },
+    async countSubjects() {
+      const counts = { total: 0, adult: 0, child: 0, guardedAdult: 0, unknown: 0, warned: 0 };
+      for (const s of subjects.values()) {
+        counts.total++;
+        if (s.ageStatus === "adult") counts.adult++;
+        else if (s.ageStatus === "child") counts.child++;
+        else if (s.ageStatus === "guarded-adult") counts.guardedAdult++;
+        else counts.unknown++;
+        if (warnedSinceActive(s)) counts.warned++;
+      }
+      return counts;
+    },
 
     async consentStats(from, to) {
       return statsFromEvents(all.values(), from, to);

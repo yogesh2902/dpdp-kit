@@ -20,9 +20,10 @@ import type { ErasureTask, RightsRequest } from "../src/records.js";
 import { SQLITE_DDL, sqliteStore } from "../src/sqlite.js";
 import type { StatsStore } from "../src/stats.js";
 import type { ConsentEvent, DpdpStore } from "../src/store.js";
+import type { SubjectStore, SubjectWrite } from "../src/subjects.js";
 import { backends } from "./pg-backends.js";
 
-type FullStore = DpdpStore & AccessLogStore & BreachStore & NoticeStore & StatsStore;
+type FullStore = DpdpStore & AccessLogStore & BreachStore & NoticeStore & StatsStore & SubjectStore;
 
 const T = (minutes: number) => new Date(Date.UTC(2026, 10, 20, 10, 0) + minutes * 60_000).toISOString();
 
@@ -204,6 +205,81 @@ function contract(make: () => Promise<FullStore>) {
     expect(await store.getPrivacyNotice("v1", "en", "consent")).toEqual({ notice: notice("v1"), firstShownAt: T(0) });
     expect(await store.getPrivacyNotice("v1", "en", "existing-users")).toBeUndefined();
     expect((await store.listPrivacyNotices()).map((n) => `${n.notice.language}@${n.firstShownAt}`)).toEqual([`en@${T(0)}`, `hi@${T(10)}`]);
+  });
+
+  it("subjects: created once, replaced only at the version read, read back exactly", async () => {
+    const store = await make();
+    const child: SubjectWrite = {
+      subjectId: "u1",
+      ageStatus: "child",
+      adultOn: "2031-04-05",
+      guardianId: "p1",
+      data: { age: { basis: "self-declared" }, "नाम": "आशा", history: [{ at: T(0), event: "age-set", n: 1 }] },
+    };
+    expect(await store.putSubject(child, undefined, T(0))).toBe(true);
+    expect(await store.putSubject(child, undefined, T(1))).toBe(false);
+    expect(await store.getSubject("u1")).toEqual({ ...child, version: 1, updatedAt: T(0) });
+    expect(await store.getSubject("nobody")).toBeUndefined();
+
+    const adult: SubjectWrite = { subjectId: "u1", ageStatus: "adult", warnedAt: T(4), data: { age: { basis: "override" } } };
+    expect(await store.putSubject(adult, 2, T(5))).toBe(false);
+    expect(await store.putSubject(adult, 1, T(5))).toBe(true);
+    expect(await store.putSubject(adult, 1, T(6))).toBe(false);
+    expect(await store.getSubject("u1")).toEqual({ ...adult, version: 2, updatedAt: T(5) });
+  });
+
+  it("subjects: a touch creates the row, never moves last activity back, and leaves the version alone", async () => {
+    const store = await make();
+    await store.touchSubject("u2", T(10));
+    expect(await store.getSubject("u2")).toEqual({ subjectId: "u2", lastActiveAt: T(10), data: {}, version: 1, updatedAt: T(10) });
+    await store.touchSubject("u2", T(5));
+    expect((await store.getSubject("u2"))?.lastActiveAt).toBe(T(10));
+    await store.touchSubject("u2", T(20));
+    expect(await store.getSubject("u2")).toMatchObject({ lastActiveAt: T(20), version: 1 });
+
+    // Saving the row keeps its last activity; a touch after it keeps the new version.
+    expect(await store.putSubject({ subjectId: "u2", ageStatus: "adult", data: {} }, 1, T(25))).toBe(true);
+    await store.touchSubject("u2", T(30));
+    expect(await store.getSubject("u2")).toEqual({ subjectId: "u2", ageStatus: "adult", lastActiveAt: T(30), data: {}, version: 2, updatedAt: T(25) });
+
+    // A row created by putSubject has no activity until a touch.
+    expect(await store.putSubject({ subjectId: "u3", data: {} }, undefined, T(0))).toBe(true);
+    expect((await store.getSubject("u3"))?.lastActiveAt).toBeUndefined();
+    await store.touchSubject("u3", T(40));
+    expect((await store.getSubject("u3"))?.lastActiveAt).toBe(T(40));
+  });
+
+  it("subjects: inactive people warned or not, least recently active first; wards by id; counts", async () => {
+    const store = await make();
+    await store.touchSubject("a", T(0));
+    await store.touchSubject("b", T(10));
+    await store.touchSubject("c", T(20));
+    await store.touchSubject("d", T(100));
+    // b was warned after their last activity; c's warning came before it, so it no longer counts.
+    expect(await store.putSubject({ subjectId: "b", warnedAt: T(15), data: {} }, 1, T(15))).toBe(true);
+    expect(await store.putSubject({ subjectId: "c", warnedAt: T(15), data: {} }, 1, T(15))).toBe(true);
+
+    const ids = async (warned: boolean, limit = 10) => (await store.listInactive({ before: T(50), warned, limit })).map((s) => s.subjectId);
+    expect(await ids(false)).toEqual(["a", "c"]);
+    expect(await ids(true)).toEqual(["b"]);
+    expect(await ids(false, 1)).toEqual(["a"]);
+    expect((await store.listInactive({ before: T(50), warned: true, limit: 10 }))[0]).toEqual({
+      subjectId: "b",
+      lastActiveAt: T(10),
+      warnedAt: T(15),
+      data: {},
+      version: 2,
+      updatedAt: T(15),
+    });
+
+    for (const [id, ageStatus] of [["k2", "child"], ["k1", "guarded-adult"]] as const) {
+      expect(await store.putSubject({ subjectId: id, ageStatus, guardianId: "g1", data: {} }, undefined, T(0))).toBe(true);
+    }
+    expect(await store.putSubject({ subjectId: "g1", ageStatus: "adult", data: {} }, undefined, T(0))).toBe(true);
+    expect((await store.listWards("g1")).map((s) => [s.subjectId, s.ageStatus])).toEqual([["k1", "guarded-adult"], ["k2", "child"]]);
+    expect(await store.listWards("g2")).toEqual([]);
+
+    expect(await store.countSubjects()).toEqual({ total: 7, adult: 1, child: 1, guardedAdult: 1, unknown: 4, warned: 1 });
   });
 
   it("consent counts: the same as counting in memory", async () => {

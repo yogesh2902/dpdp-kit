@@ -11,9 +11,21 @@ import type { NoticeLanguage } from "./languages.js";
 import type { NoticeKind, NoticeStore, PrivacyNotice } from "./notice.js";
 import { ACTIONS_SQL, NOW_SQL, PERIOD_SQL, type StatsStore, statsFromRows, TASKS_SQL, taskCountsFromRows, TOTALS_SQL } from "./stats.js";
 import type { Schema, SchemaReference, SchemaTable } from "./schema-check.js";
+import { postgresStore } from "./postgres.js";
 import type { ConsentEvent, DpdpStore } from "./store.js";
+import type { AgeStatus, SubjectStore } from "./subjects.js";
 
-export { ACCESS_LOG_DDL, BREACH_DDL, CONSENT_EVENTS_DDL, DPDP_DDL, MIGRATE_0_5_DDL, PRIVACY_NOTICES_DDL, RECORDS_DDL } from "./ddl.js";
+export {
+  ACCESS_LOG_DDL,
+  BREACH_DDL,
+  CONSENT_EVENTS_DDL,
+  DPDP_DDL,
+  MIGRATE_0_5_DDL,
+  MIGRATE_0_6_DDL,
+  PRIVACY_NOTICES_DDL,
+  RECORDS_DDL,
+  SUBJECTS_DDL,
+} from "./ddl.js";
 
 /**
  * The consent events table. Export it from your Drizzle schema so drizzle-kit creates it:
@@ -137,6 +149,26 @@ export const privacyNotices = pgTable(
     firstShownAt: ts("first_shown_at").notNull(),
   },
   (t) => [primaryKey({ columns: [t.version, t.language, t.kind] })],
+);
+
+/**
+ * Per-person status: age status and guardian (Section 9, Rules 10 and 11), last activity and
+ * inactivity warnings (Rule 8(1)–(2)). Needed only when the config sets `children` or `inactivity`.
+ */
+export const subjects = pgTable(
+  "dpdp_subjects",
+  {
+    subjectId: text("subject_id").primaryKey(),
+    ageStatus: text("age_status").$type<AgeStatus>(),
+    adultOn: text("adult_on"),
+    guardianId: text("guardian_id"),
+    lastActiveAt: ts("last_active_at"),
+    warnedAt: ts("warned_at"),
+    data: jsonb("data").$type<Record<string, unknown>>().notNull(),
+    version: integer("version").notNull(),
+    updatedAt: ts("updated_at").notNull(),
+  },
+  (t) => [index("dpdp_subjects_guardian_idx").on(t.guardianId), index("dpdp_subjects_active_idx").on(t.lastActiveAt)],
 );
 
 /** The people affected by each breach, and whether they've been told (Rule 7(1)). */
@@ -325,9 +357,11 @@ function runnable(when: { now: string; staleBefore: string; maxAttempts: number 
  * Store on Postgres through Drizzle: consent events, rights requests and erasure tasks. Works with
  * node-postgres, postgres.js, Neon, PGlite and other Drizzle Postgres drivers. Needs the tables
  * `consentEvents`, `rightsRequests`, `erasureTasks`, `accessLog`, `breaches`, `breachNotices` and
- * `privacyNotices` (or `DPDP_DDL`).
+ * `privacyNotices` (or `DPDP_DDL`), and `subjects` when the config sets `children` or `inactivity`.
  */
-export function drizzleStore(db: AnyPgDatabase): DpdpStore & AccessLogStore & BreachStore & NoticeStore & StatsStore {
+export function drizzleStore(db: AnyPgDatabase): DpdpStore & AccessLogStore & BreachStore & NoticeStore & StatsStore & SubjectStore {
+  // Per-person status runs the same SQL as the Postgres store, through this database.
+  const pg = postgresStore((text, params) => raw(db, text, params));
   const savedNotice = (r: { content: PrivacyNotice; firstShownAt: Date }) => ({ notice: r.content, firstShownAt: new Date(r.firstShownAt).toISOString() });
   return {
     async consentStats(from, to) {
@@ -448,6 +482,13 @@ export function drizzleStore(db: AnyPgDatabase): DpdpStore & AccessLogStore & Br
         ...(row?.last ? { lastSentAt: new Date(row.last).toISOString() } : {}),
       };
     },
+
+    getSubject: pg.getSubject,
+    putSubject: pg.putSubject,
+    touchSubject: pg.touchSubject,
+    listInactive: pg.listInactive,
+    listWards: pg.listWards,
+    countSubjects: pg.countSubjects,
 
     async insertAccess(entries) {
       if (entries.length > 0) await db.insert(accessLog).values(entries.map(accessToRow));
