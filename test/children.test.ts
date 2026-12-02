@@ -16,6 +16,7 @@ import {
   type VerifyGuardianInput,
   type VerifyGuardianResult,
 } from "../src/index.js";
+import { type EvidenceReport, gapsOf } from "../src/evidence.js";
 import { consentDeniedBody } from "../src/guard.js";
 import { requireConsent } from "../src/express.js";
 import { SQLITE_DDL, sqliteStore } from "../src/sqlite.js";
@@ -437,6 +438,15 @@ describe("children's data", () => {
     expect(text).toContain("adult 2 (of which self-declared 1)");
     expect(text).toContain("Section 9(2)");
     expect(text).toContain("doesn't show they are the child's parent");
+  });
+
+  it("lists people with no age status recorded under what needs attention", () => {
+    const report = { audit: [], safeguards: [], children: { exemptions: [], barred: [], checklist: [], people: { adult: 3, child: 1, guardedAdult: 0, unknown: 2, selfDeclaredAdults: 0, bases: [], verifiedGuardians: {} } } };
+    const gaps = gapsOf(report as unknown as EvidenceReport);
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]).toMatch(/^2 person\(s\) with no age status recorded, so they are treated as adults/);
+    report.children.people.unknown = 0;
+    expect(gapsOf(report as unknown as EvidenceReport)).toEqual([]);
   });
 });
 

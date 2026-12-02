@@ -5,7 +5,7 @@ description: Record when someone says they don't want their data used for a Sect
 
 > New in 0.5.
 
-Section 7(a) lets you use data a person gave you voluntarily, for the purpose they gave it, without asking for consent: an SMS receipt for an order, a delivery to the address they typed in. It holds only while the person "has not indicated … that she does not consent". Once they tell you they don't want it, you must stop. dpdp-kit records that objection in the same tamper-evident chain as consent, and everything that checks purposes respects it.
+Section 7(a) lets you use data a person gave you voluntarily, for the purpose they gave it, without asking for consent: an SMS receipt for an order, a delivery to the address they typed in. It holds only while the person "has not indicated … that she does not consent". Once they tell you they don't want it, you must stop. "Objection" is dpdp-kit's word: the Act has no general right to object, and under Section 7(a) the legitimate use simply ends when the person says no. dpdp-kit records that objection in the same tamper-evident chain as consent, and everything that checks purposes respects it.
 
 ## Mark the purposes that can be objected to
 

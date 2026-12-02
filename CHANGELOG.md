@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`inactivity.countFrom`**: the earliest day the inactivity period counts from. Default `"2027-05-13"`, when Rule 8 comes into force; set `"2025-11-13"` if your lawyer reads the Third Schedule's "commencement" as the day the Rules were published. The audit errors (`invalid-inactivity-start`) on anything that isn't a day between the two. `RULES_PUBLISHED` is exported next to `RULES_COMMENCE`.
+- **The evidence report lists people with no age status recorded** under "What needs attention" when `children` is set: they are treated as adults, which is dpdp-kit's default, not a legal position.
+
+### Changed
+
+- **Docs checked against the Gazette texts of the Act and the Rules** by Nidhi Bharti. Corrected: cross-border transfers (Section 16 restricts by notification), consent conditions (Section 6(1)), when the Act applies (Section 3), Rule 8(3) (a one-year minimum, then erasure), and how long consent records are kept. "Who does what" marks proof of consent, erasure and access logs as shared, adds missing citations (Sections 8(1), 8(4), 8(8), 8(11), Rule 9, Rule 13), and the homepage says penalties are maximums imposed only for significant breaches after an inquiry. Choices dpdp-kit makes where the law is silent or ambiguous (inactivity start, coming of age, no age recorded, children and legitimate uses) are labelled as its reading.
+- **Legal sources**: the corrigendum G.S.R. 892(E) corrects Rule 13(5) and Rule 23(1), not Rules 11 and 19 as the docs said. The Hindi corrigendum G.S.R. 113(E) (5 February 2026) and the Removal of Difficulties Order, 2026 (S.O. 5458(E), 6 October 2026: editorial changes to Sections 9(1) and 10(2)(c)(ii)) are listed; neither changes what dpdp-kit does.
+- The Fourth Schedule item A4 description follows the Rules' wording: an individual in whose care children in a crèche or child day care centre are entrusted.
+
 ## 0.7.0
 
 **A starter config in one command, children's data and inactivity erasure.** `npx dpdp-kit init` reads your schema and writes `dpdp.config.ts`. Section 9 (children and people with a lawful guardian, Rules 10 to 12) and Rule 8(1)–(2) (inactivity erasure) are built in; both apply from 13 May 2027. A 0.6 app that changes nothing keeps working: everything new is opt-in, and the new audit warnings don't fail `--strict` until 0.8.

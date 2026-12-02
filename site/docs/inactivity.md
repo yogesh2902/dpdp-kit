@@ -3,7 +3,7 @@ title: Inactivity erasure
 description: Erase the data of people who haven't come back in three years, after warning them, as Rule 8(1)–(2) requires of large platforms.
 ---
 
-Rule 8(1) of the DPDP Rules and the Third Schedule make large platforms erase the data of people who stop using them. It applies from **13 May 2027**, to three classes, counted by registered users in India:
+Rule 8(1) of the DPDP Rules and the Third Schedule make large platforms erase the data of people who stop using them. The Act's basis is Section 8(8): a purpose is deemed no longer served once the person hasn't approached you for the prescribed period. Under Section 8(11), only contact the person starts counts. It applies from **13 May 2027**, to three classes, counted by registered users in India:
 
 | `class` | Who |
 |---|---|
@@ -11,7 +11,9 @@ Rule 8(1) of the DPDP Rules and the Third Schedule make large platforms erase th
 | `"online-gaming"` | An online gaming intermediary with at least fifty lakh registered users |
 | `"social-media"` | A social media intermediary with at least two crore registered users |
 
-The period is **three years** from when the person last approached you for the purpose or exercised their rights, or from 13 May 2027, whichever is later. So the first erasures fall due on 13 May 2030. You may keep what the person needs to access their account, and any virtual token you issued that they can use for money, goods or services (a wallet balance, a gift card). Data another law makes you keep stays too.
+The period is **three years** from when the person last approached you for the purpose or exercised their rights, or from 13 May 2027, whichever is later. So the first erasures fall due on 13 May 2030.
+
+> **Our reading.** The Third Schedule counts from "the commencement of the Digital Personal Data Protection Rules, 2025". dpdp-kit reads that as 13 May 2027, when Rule 8 comes into force. It could also mean 13 November 2025, when the Rules were published, which would put the first erasures in November 2028. This is an interpretation, not settled law: check it with your lawyer. If they read it the other way, set `countFrom: "2025-11-13"` (below). You may keep what the person needs to access their account, and any virtual token you issued that they can use for money, goods or services (a wallet balance, a gift card). Data another law makes you keep stays too.
 
 Rule 8(2) adds a warning: at least **48 hours** before the period ends, tell the person their data will be erased unless they log in, get in touch or exercise their rights.
 
@@ -27,11 +29,12 @@ export default defineConfig({
     keep: ["account", "wallet"], // purposes whose data stays: account access and virtual tokens
     // after: "3y",              // default and maximum
     // warnBefore: "7d",         // default; at least "48h"
+    // countFrom: "2027-05-13",  // default; "2025-11-13" for the other reading of "commencement"
   },
 });
 ```
 
-The audit fails when `after` is longer than three years, `warnBefore` is shorter than 48 hours, or `keep` names a purpose you haven't declared. It warns when `keep` is empty, because then a person who comes back can't sign in.
+The audit fails when `countFrom` isn't a day from 13 November 2025 to 13 May 2027, `after` is longer than three years, `warnBefore` is shorter than 48 hours, or `keep` names a purpose you haven't declared. It warns when `keep` is empty, because then a person who comes back can't sign in.
 
 People's activity is kept in the `dpdp_subjects` table. `DPDP_DDL` creates it. **Upgrading from 0.6?** Run `MIGRATE_0_6_DDL` once before you set `inactivity` (see [Storage](../storage/)); it's safe to run twice. Without `inactivity`, dpdp-kit never reads or writes the table.
 
@@ -39,7 +42,7 @@ With `inactivity` set, `createDpdp` throws `store-unsupported` for a custom stor
 
 ## Record activity
 
-Call `touch()` wherever the person approaches you: signing in, opening the app, placing an order.
+Call `touch()` wherever the person approaches you: signing in, opening the app, placing an order. Section 8(11) counts contact "in person or by way of communication in electronic or physical form", so call it for support emails, phone calls and store visits too.
 
 ```ts
 app.use(async (req, res, next) => {
@@ -113,11 +116,11 @@ The notice comes in English: translate it into each person's language before sen
 - processors are told to stop and erase, through their [hooks](../erasure/#processor-hooks)
 - the consents to those purposes end: dpdp-kit records a withdrawal (channel `"dpdp-kit"`, evidence `dpdp:reason: "inactivity"`), so nothing keeps using a kept phone number for marketing, say. A person who comes back consents again
 
-**Never without a recorded warning.** Someone whose period has ended but who was never warned stays in `pending()`, and the evidence report shows the warning as overdue.
+**Never without a recorded warning.** Someone whose period has ended but who was never warned stays in `pending()`, and the evidence report shows the warning as overdue. This is a safety default, not the law: a missing warning doesn't pause the legal duty. Rule 8(1) still requires the erasure, and the missed warning breaches Rule 8(2) on its own.
 
 | | When |
 |---|---|
-| The period ends | `after` (three calendar years) from the last activity, or from 13 May 2027 if later |
+| The period ends | `after` (three calendar years) from the last activity, or from `countFrom` (13 May 2027 by default) if later |
 | The warning is due | `warnBefore` before the period ends |
 | Erasure is due | When the period ends, or 48 hours after the warning if that's later |
 

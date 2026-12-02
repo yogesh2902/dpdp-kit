@@ -190,6 +190,12 @@ export function gapsOf(r: EvidenceReport): string[] {
   if (r.breaches && !isUnavailable(r.breaches)) {
     for (const b of r.breaches) for (const t of b.todo) gaps.push(`Breach ${b.id}: ${t}`);
   }
+  const people = r.children?.people;
+  if (people && !isUnavailable(people) && people.unknown > 0) {
+    gaps.push(
+      `${people.unknown} person(s) with no age status recorded, so they are treated as adults: dpdp-kit's default, not a legal position. With children in your config, ask the age where you sign people up and record it with guardians.setAge() (Section 9)`,
+    );
+  }
   if (r.inactivity && r.inactivity.warningsOverdue > 0) {
     gaps.push(`${r.inactivity.warningsOverdue} inactivity warning(s) overdue: these people can no longer be told 48 hours before their period ends (Rule 8(2))`);
   }

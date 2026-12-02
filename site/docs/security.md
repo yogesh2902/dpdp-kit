@@ -72,7 +72,7 @@ await dpdp.access.list({ actor: "support:priya", from: "2027-06-01T00:00:00Z" })
 
 ### Keep a year
 
-Rule 6(1)(e) requires keeping the logs for a year "for enabling the detection of unauthorised access, its investigation, remediation". `prune()` deletes only what's older than `security.accessLogRetention` (default and minimum `"1y"`):
+Rule 6(1)(e) requires keeping such logs and personal data for a year "for enabling the detection of unauthorised access, its investigation, remediation". `prune()` deletes only what's older than `security.accessLogRetention` (default and minimum `"1y"`):
 
 ```ts
 await dpdp.access.prune(); // from the same daily job as retention.run()

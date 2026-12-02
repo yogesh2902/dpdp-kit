@@ -103,7 +103,7 @@ export default defineConfig({
       table: "orders",
       subject: "user_id",
       fields: { address: { category: "contact", purposes: ["account"] } },
-      legalHold: { reason: "GST records", keep: "8y", then: "anonymise" },
+      legalHold: { reason: "GST records", keep: "8y", then: "anonymise" }, // CGST Act s.36: 72 months from the annual return's due date
     },
   },
 
@@ -280,7 +280,7 @@ const report = await dpdp.retention.run();   // { done, failed, manual }
 - **Safe to run from several servers.** Each task is claimed atomically, so it runs once.
 - **Failures are retried**, up to 5 times. `lastError` keeps the database's message for developers, for example when a column is `NOT NULL`.
 - **A processor with no hook** gives a `manual` task. Handle it yourself (email their support), then `retention.markDone(taskId, "ticket 4411")`.
-- **Consent records are never erased.** Section 6(10) makes you prove consent, and Rule 8(3) requires keeping records of processing.
+- **The retention runner doesn't erase consent records.** Keep them for as long as you may need to prove consent (Section 6(10)). Rule 8(3) requires at least a year; how much longer is your decision, with your lawyer.
 - **Erasure sets columns to `NULL` by default.** For a `NOT NULL` column, say what to write instead with the field's `erase` setting (below). Data access currently covers Postgres.
 
 ```ts
@@ -510,7 +510,7 @@ const due = await dpdp.inactivity.pending(100);       // [{ subjectId, eraseOn, 
 await dpdp.inactivity.markWarned(sentIds, { channel: "email" });
 ```
 
-`dpdp.daily()` schedules erasure when the three years are up, or 48 hours after the recorded warning if that's later, and never without a recorded warning. The fields of the `keep` purposes, such as account access, stay. A login after the warning stops it. The period starts on 13 May 2027 at the earliest.
+`dpdp.daily()` schedules erasure when the three years are up, or 48 hours after the recorded warning if that's later, and never without a recorded warning. The fields of the `keep` purposes, such as account access, stay. A login after the warning stops it. The period starts on 13 May 2027 at the earliest: that is dpdp-kit's reading of "commencement" in the Third Schedule. Set `countFrom: "2025-11-13"` if your lawyer reads it as the day the Rules were published.
 
 ## Storage
 
@@ -634,7 +634,9 @@ Building this in now gives you time to test before those obligations start.
 
 - **The Digital Personal Data Protection Act, 2023** (No. 22 of 2023), Gazette of India Extraordinary, Part II Section 1, 11 August 2023 (CG-DL-E-12082023-248045). Every Section reference here has been checked against this text.
 - **The Digital Personal Data Protection Rules, 2025**, G.S.R. 846(E), 13 November 2025 (MeitY copy). Every Rule reference here has been checked against this text.
-- **Corrigendum G.S.R. 892(E)**, 10 December 2025, published 11 December 2025 (CG-DL-E-12122025-268455). It makes 8 wording corrections, to Rule 1(3)–(4), Rule 11, Rule 19, the First Schedule and the Fourth Schedule. None changes anything cited here. Rule 1's "of this Gazette" becoming "in the Official Gazette" leaves the start dates unchanged.
+- **Corrigendum G.S.R. 892(E)**, 10 December 2025, published 11 December 2025 (CG-DL-E-12122025-268455). It makes 8 wording corrections, to Rule 1(3)–(4), Rule 13(5), Rule 23(1), the First Schedule (Part B item 11(c) and the Note) and the Fourth Schedule's Note. None changes anything cited here. Rule 1's "of this Gazette" becoming "in the Official Gazette" leaves the start dates unchanged.
+- **Corrigendum G.S.R. 113(E)**, 5 February 2026, published 6 February 2026 (CG-DL-E-10022026-269986). In Hindi, it makes the same 8 corrections to the Hindi text of the Rules. It adds nothing new.
+- **The Digital Personal Data Protection (Removal of Difficulties) Order, 2026**, S.O. 5458(E), 5 October 2026, under Section 43(1), in force from its publication on 6 October 2026 (CG-DL-E-07102026-276885). Two editorial changes: Section 9(1) now reads "of a child or of a person with disability", and Section 10(2)(c)(ii) says "data audit" for "audit". Neither changes what dpdp-kit does.
 
 Report a wrong or outdated reference as an issue. It's treated as a bug.
 

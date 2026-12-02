@@ -162,6 +162,7 @@ export {
   MIN_WARNING_HOURS,
   INACTIVITY_REASON_KEY,
   RULES_COMMENCE,
+  RULES_PUBLISHED,
   warningNotice,
 } from "./inactivity.js";
 export {

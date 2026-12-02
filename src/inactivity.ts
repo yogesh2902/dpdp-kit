@@ -10,7 +10,7 @@
 //
 // The timing below is pure; `inactivityRuntime` connects it to the store for `createDpdp`.
 import { currentGuardian, needsGuardian } from "./children.js";
-import type { DpdpConfig, InactivityConfig } from "./config.js";
+import { type DpdpConfig, type InactivityConfig, indiaMidnight, RULES_COMMENCE } from "./config.js";
 import { type Duration, durationMs } from "./duration.js";
 import { type ErasurePlan, planErasure } from "./erasure.js";
 import { DpdpError } from "./errors.js";
@@ -20,9 +20,7 @@ import type { TaskOptions } from "./retention.js";
 import { type ConsentStore, type DpdpStore, isDpdpStore } from "./store.js";
 import { byActivity, type InactiveCursor, isSubjectStore, type Subject, type SubjectStore, type SubjectWrite, warnedSinceActive } from "./subjects.js";
 
-/** The day Rule 8 comes into force (G.S.R. 846(E), Rule 1(3)). Midnight in India. */
-export const RULES_COMMENCE = "2027-05-13";
-const COMMENCE_MS = Date.parse(`${RULES_COMMENCE}T00:00:00+05:30`);
+export { RULES_COMMENCE, RULES_PUBLISHED } from "./config.js";
 export const DEFAULT_INACTIVITY_PERIOD: Duration = "3y";
 export const DEFAULT_WARN_BEFORE: Duration = "7d";
 /** Rule 8(2): the warning comes at least this long before erasure. */
@@ -52,13 +50,14 @@ export function addPeriod(at: number, d: Duration, sign: 1 | -1 = 1): number {
 const settings = (cfg: InactivityConfig<string>) => ({
   after: cfg.after ?? DEFAULT_INACTIVITY_PERIOD,
   warnBefore: cfg.warnBefore ?? DEFAULT_WARN_BEFORE,
+  countFrom: indiaMidnight(cfg.countFrom ?? RULES_COMMENCE),
 });
 
 /** Where a person stands, from their row in `dpdp_subjects`. Times are ISO 8601. */
 export interface InactivityStatus {
   subjectId: string;
   lastActiveAt: string;
-  /** When the period of inactivity ends: three years after `lastActiveAt`, or after 13 May 2027 if later. */
+  /** When the period of inactivity ends: three years after `lastActiveAt`, or after `countFrom` (default 13 May 2027) if later. */
   periodEnd: string;
   /** When the warning is due: `warnBefore` before `periodEnd`. */
   warnAt: string;
@@ -96,9 +95,9 @@ const isScheduled = (s: Subject) => {
 /** The timing for one person, or undefined if no activity is recorded for them. */
 export function inactivityStatus(cfg: InactivityConfig<string>, subject: Subject, now: Date | string = new Date()): InactivityStatus | undefined {
   if (subject.lastActiveAt === undefined) return undefined;
-  const { after, warnBefore } = settings(cfg);
+  const { after, warnBefore, countFrom } = settings(cfg);
   const nowMs = new Date(now).getTime();
-  const periodEnd = addPeriod(Math.max(Date.parse(subject.lastActiveAt), COMMENCE_MS), after);
+  const periodEnd = addPeriod(Math.max(Date.parse(subject.lastActiveAt), countFrom), after);
   const warnAt = addPeriod(periodEnd, warnBefore, -1);
   const warned = warnedSinceActive(subject) ? subject.warnedAt : undefined;
   const eraseOn = warned !== undefined ? Math.max(periodEnd, Date.parse(warned) + MIN_WARNING_MS) : undefined;
@@ -122,13 +121,13 @@ export function inactivityStatus(cfg: InactivityConfig<string>, subject: Subject
 
 /**
  * Upper bounds on `lastActiveAt` for `listInactive`: anyone due a warning, or due erasure, was last
- * active before these. Undefined while nobody can be (before 13 May 2027 plus the period). A day of
+ * active before these. Undefined while nobody can be (before `countFrom` plus the period). A day of
  * margin for calendar years; the exact check is `inactivityStatus`.
  */
 export function inactivityBounds(cfg: InactivityConfig<string>, now: Date | string): { warn?: string; erase?: string } {
-  const { after, warnBefore } = settings(cfg);
+  const { after, warnBefore, countFrom } = settings(cfg);
   const nowMs = new Date(now).getTime();
-  const firstEnd = addPeriod(COMMENCE_MS, after);
+  const firstEnd = addPeriod(countFrom, after);
   const bounds: { warn?: string; erase?: string } = {};
   if (addPeriod(firstEnd, warnBefore, -1) <= nowMs) bounds.warn = iso(addPeriod(addPeriod(nowMs, warnBefore), after, -1) + DAY_MS);
   if (firstEnd <= nowMs) bounds.erase = iso(addPeriod(nowMs, after, -1) + DAY_MS);

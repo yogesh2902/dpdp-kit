@@ -38,7 +38,7 @@ Withdrawal is recorded in the same chain, and the erasure it causes is scheduled
 - Events are only ever added. Each has `seq` (1, 2, 3… per person), `prevHash` and `hash`, a SHA-256 over the event's fields and the previous hash.
 - Two writes for the same person at once can't fork the chain. The second hits the `(subjectId, seq)` key and retries on top of the first.
 - `verify()` recomputes every hash. It catches an edited event, a deleted event in the middle, and reordering.
-- Consent records are never erased by the retention runner: you need them to prove consent, and Rule 8(3) requires keeping records of processing.
+- The retention runner doesn't erase consent records. Keep them for as long as you may need to prove consent (Section 6(10)). Rule 8(3) requires at least a year; how much longer is your decision, with your lawyer.
 
 > **Limitation:** deleting the *latest* events leaves a shorter chain that still verifies. To catch that, save `history().at(-1).hash` somewhere the database admin can't change, such as your logs or another system, and compare.
 

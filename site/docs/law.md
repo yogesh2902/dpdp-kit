@@ -37,7 +37,9 @@ Building this in now gives you time to test before those obligations start.
 
 - **The Digital Personal Data Protection Act, 2023** (No. 22 of 2023), Gazette of India Extraordinary, Part II Section 1, 11 August 2023 (CG-DL-E-12082023-248045). Every Section reference has been checked against this text.
 - **The Digital Personal Data Protection Rules, 2025**, G.S.R. 846(E), 13 November 2025 (MeitY copy). Every Rule reference has been checked against this text.
-- **Corrigendum G.S.R. 892(E)**, 10 December 2025, published 11 December 2025 (CG-DL-E-12122025-268455). It makes 8 wording corrections, to Rule 1(3)–(4), Rule 11, Rule 19, the First Schedule and the Fourth Schedule. None changes anything cited here.
+- **Corrigendum G.S.R. 892(E)**, 10 December 2025, published 11 December 2025 (CG-DL-E-12122025-268455). It makes 8 wording corrections, to Rule 1(3)–(4), Rule 13(5), Rule 23(1), the First Schedule (Part B item 11(c) and the Note) and the Fourth Schedule's Note. None changes anything cited here.
+- **Corrigendum G.S.R. 113(E)**, 5 February 2026, published 6 February 2026 (CG-DL-E-10022026-269986). In Hindi, it makes the same 8 corrections to the Hindi text of the Rules. It adds nothing new.
+- **The Digital Personal Data Protection (Removal of Difficulties) Order, 2026**, S.O. 5458(E), 5 October 2026, under Section 43(1), in force from its publication on 6 October 2026 (CG-DL-E-07102026-276885). Two editorial changes: Section 9(1) now reads "of a child or of a person with disability", and Section 10(2)(c)(ii) says "data audit" for "audit". Neither changes what dpdp-kit does.
 
 Report a wrong or outdated reference as an [issue on GitHub](https://github.com/yogesh2902/dpdp-kit/issues). It's treated as a bug.
 
