@@ -638,6 +638,12 @@ Building this in now gives you time to test before those obligations start.
 - **Corrigendum G.S.R. 113(E)**, 5 February 2026, published 6 February 2026 (CG-DL-E-10022026-269986). In Hindi, it makes the same 8 corrections to the Hindi text of the Rules. It adds nothing new.
 - **The Digital Personal Data Protection (Removal of Difficulties) Order, 2026**, S.O. 5458(E), 5 October 2026, under Section 43(1), in force from its publication on 6 October 2026 (CG-DL-E-07102026-276885). Two editorial changes: Section 9(1) now reads "of a child or of a person with disability", and Section 10(2)(c)(ii) says "data audit" for "audit". Neither changes what dpdp-kit does.
 
+## Independent review
+
+On 2 December 2026, **Nidhi Bharti** checked every Section, Rule and Schedule reference on this site and in the README against the Gazette texts of the Act and the Rules. She is the founder of [Bhaviyo](https://bhaviyo.com), a DPDP and AI governance consultancy for Indian SaaS teams, and a software engineer with an LLB from Campus Law Centre, Faculty of Law, University of Delhi. Every reference pointed to the right provision. Where the wording said more or less than the law does, it has been corrected, and the places where dpdp-kit makes its own reading are labelled as such.
+
+Her review covers citations and wording. It is not legal advice, and it doesn't certify that any app using dpdp-kit is compliant: that depends on your own purposes, notices, contracts and processes.
+
 Report a wrong or outdated reference as an issue. It's treated as a bug.
 
 ## Licence
