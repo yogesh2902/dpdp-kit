@@ -77,7 +77,7 @@ export const CHILD_EXEMPTIONS: Readonly<Record<ChildExemptItem, string>> = {
   A1: "A clinical establishment, mental health establishment or healthcare professional, for health services to the child",
   A2: "An allied healthcare professional, for a treatment or referral plan",
   A3: "An educational institution, for tracking and behavioural monitoring in its educational activities or for the safety of its children",
-  A4: "A crèche or child day care centre, for tracking for the safety of the children in its care",
+  A4: "An individual in whose care children in a crèche or child day care centre are entrusted, for tracking for the safety of those children",
   A5: "Transport hired by an educational institution, crèche or child day care centre, for tracking the location of children during travel",
   B1: "Exercising a power or performing a function under a law, in the interests of the child",
   B2: "Providing a subsidy, benefit, service, certificate, licence or permit under Section 7(b), in the interests of the child",
@@ -292,6 +292,18 @@ export interface FiduciaryDef {
  */
 export type InactivityClass = "e-commerce" | "online-gaming" | "social-media";
 
+/** The day Rule 8 comes into force (G.S.R. 846(E), Rule 1(3)). Midnight in India. */
+export const RULES_COMMENCE = "2027-05-13";
+/** The day the Rules were published (G.S.R. 846(E)): the other reading of "commencement". */
+export const RULES_PUBLISHED = "2025-11-13";
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** Midnight in India at the start of a `"YYYY-MM-DD"` day, or NaN if it isn't a real day. */
+export function indiaMidnight(day: string): number {
+  if (!DAY.test(day)) return Number.NaN;
+  const ms = Date.parse(`${day}T00:00:00+05:30`);
+  return !Number.isNaN(ms) && new Date(ms + 19_800_000).toISOString().startsWith(day) ? ms : Number.NaN;
+}
+
 /**
  * Erasure after a period of inactivity (Rule 8(1)–(2) and the Third Schedule, in force from
  * 13 May 2027). See `dpdp.activity` and `dpdp.inactivity`.
@@ -304,6 +316,14 @@ export interface InactivityConfig<P extends string = string> {
    * Default and maximum `"3y"`, counted in calendar years.
    */
   after?: Duration;
+  /**
+   * The earliest day the period counts from, as `"YYYY-MM-DD"` in India. The Third Schedule counts
+   * from the last approach "or the commencement of the Digital Personal Data Protection Rules, 2025,
+   * whichever is latest". Default `"2027-05-13"`, when Rule 8 comes into force: that is dpdp-kit's
+   * reading, not settled law. Set `"2025-11-13"`, when the Rules were published, if your lawyer
+   * reads "commencement" that way. The audit accepts a day between those two.
+   */
+  countFrom?: string;
   /** How long before that you warn them (Rule 8(2)). Default `"7d"`; at least `"48h"`. */
   warnBefore?: Duration;
   /**

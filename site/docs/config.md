@@ -33,7 +33,7 @@ export default defineConfig({
       table: "orders",
       subject: "user_id",
       fields: { address: { category: "contact", purposes: ["account"] } },
-      legalHold: { reason: "GST records", keep: "8y", then: "anonymise" },
+      legalHold: { reason: "GST records", keep: "8y", then: "anonymise" }, // CGST Act s.36: 72 months from the annual return's due date
     },
   },
 

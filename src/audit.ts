@@ -1,4 +1,4 @@
-import { CHILD_EXEMPTIONS, type DpdpConfig, LEGITIMATE_USES, type Retention } from "./config.js";
+import { CHILD_EXEMPTIONS, type DpdpConfig, indiaMidnight, LEGITIMATE_USES, type Retention, RULES_COMMENCE, RULES_PUBLISHED } from "./config.js";
 import { type Duration, durationMs, isDuration } from "./duration.js";
 import { isNoticeLanguage } from "./languages.js";
 import { ENGLISH_WORDING, type NoticeWording, REQUIRED_PLACEHOLDERS } from "./notice.js";
@@ -63,6 +63,7 @@ export interface Issue {
     // Rule 8(1)–(2) and the Third Schedule: inactivity erasure, when config.inactivity is set
     | "invalid-inactivity-class"
     | "inactivity-period-too-long"
+    | "invalid-inactivity-start"
     | "inactivity-warning-too-short"
     | "inactivity-warning-too-long"
     | "inactivity-keep-empty"
@@ -730,6 +731,17 @@ function checkInactivity(config: DpdpConfig<string>, issues: Issue[]) {
       path: "inactivity.after",
       message: `The Third Schedule sets three years from when the person last approached you, or from 13 May 2027 if later. Use "3y" or less.`,
     });
+  }
+  if (inactivity.countFrom !== undefined) {
+    const from = typeof inactivity.countFrom === "string" ? indiaMidnight(inactivity.countFrom) : Number.NaN;
+    if (Number.isNaN(from) || from < indiaMidnight(RULES_PUBLISHED) || from > indiaMidnight(RULES_COMMENCE)) {
+      issues.push({
+        level: "error",
+        code: "invalid-inactivity-start",
+        path: "inactivity.countFrom",
+        message: `${JSON.stringify(inactivity.countFrom)} isn't a day the Third Schedule can count from. Use "${RULES_COMMENCE}" (Rule 8 in force, the default) or "${RULES_PUBLISHED}" (the Rules published), or a "YYYY-MM-DD" day between them.`,
+      });
+    }
   }
   if (warnBefore !== undefined && warnBefore < durationMs("48h")) {
     issues.push({

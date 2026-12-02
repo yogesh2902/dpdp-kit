@@ -29,7 +29,7 @@
   <div class="wrap">
     <span class="label reveal">Why build it in now</span>
     <h2 class="reveal">The penalties are <em>real money</em>.</h2>
-    <p class="intro reveal">The Act's Schedule (Section 33) sets the maximum penalty for each kind of breach. Even the line for "any other provision", which covers consent, notices, erasure and rights requests, goes up to ₹50 crore.</p>
+    <p class="intro reveal">The Act's Schedule (Section 33) sets the maximum penalty for each kind of breach. Even the line for "any other provision", which covers consent, notices, erasure and rights requests, goes up to ₹50 crore. These are maximums ("may extend to"), and the Board can impose a penalty only for a significant breach, after an inquiry (Section 33(1)).</p>
     <div class="penalties">
       <div class="pen reveal"><b>₹250<small> crore</small></b><span>Not taking reasonable security safeguards to prevent a personal data breach</span><i>Section 8(5) · Schedule item 1</i></div>
       <div class="pen reveal"><b>₹200<small> crore</small></b><span>Not notifying the Board and affected people of a personal data breach</span><i>Section 8(6) · Schedule item 2</i></div>
@@ -69,7 +69,7 @@
   <div class="wrap">
     <span class="label reveal">What the law asks of your code</span>
     <h2 class="reveal">Every duty, <em>mapped</em> to code.</h2>
-    <p class="intro reveal">Each Section and Rule below was checked against the official Gazette texts of the Act, the Rules and their corrigendum.</p>
+    <p class="intro reveal">Each Section and Rule below was checked against the official Gazette texts of the Act, the Rules, their corrigenda and the 2026 Removal of Difficulties Order.</p>
     <table class="law reveal">
       <thead><tr><th>The law says</th><th>Where</th><th>dpdp-kit</th></tr></thead>
       <tbody>
@@ -148,7 +148,7 @@ await dpdp.consent.verify(userId);               // { ok: true, events: 1 }</pre
             <li>Processors are told to stop straight away.</li>
             <li>A field is erased only when none of its purposes remain.</li>
             <li>Rule 8(3)'s one-year minimum is respected.</li>
-            <li>Legal holds win: GST invoices wait 8 years, then get anonymised.</li>
+            <li>Legal holds win: invoices wait as long as tax law requires, then get anonymised.</li>
             <li>Safe with several servers: tasks are claimed atomically.</li>
           </ul>
           <a class="more" href="{{base}}docs/erasure/">Erasure and retention →</a>
@@ -238,10 +238,10 @@ jobs:
   <div class="wrap">
     <span class="label reveal">Who it's for</span>
     <h2 class="reveal">Any team holding <em>Indian users'</em> data.</h2>
-    <p class="intro reveal">If your app stores a phone number, an email or an address of someone in India, the Act applies. Here's where dpdp-kit helps most.</p>
+    <p class="intro reveal">If you process digital personal data in India, or offer goods or services to people in India from abroad, the Act very likely applies. Check Section 3 and the exemptions in Section 17. Here's where dpdp-kit helps most.</p>
     <div class="who">
       <div class="card reveal"><h4>Fintech and lending</h4><p>KYC records under legal holds, erasure that respects them, and rights requests with due dates.</p></div>
-      <div class="card reveal"><h4>E-commerce and D2C</h4><p>Consent for marketing SMS and email, GST invoices kept for 8 years then anonymised, and SMS vendors told to stop.</p></div>
+      <div class="card reveal"><h4>E-commerce and D2C</h4><p>Consent for marketing SMS and email, invoices kept as long as tax law requires, then anonymised, and SMS vendors told to stop.</p></div>
       <div class="card reveal"><h4>Ed-tech</h4><p>Verifiable guardian consent for children (Section 9, Rule 10), no tracking or targeted ads for them, and age and guardian screens for web and mobile.</p></div>
       <div class="card reveal"><h4>Health and wellness</h4><p>Health and biometric columns are flagged by the drift check, so nothing is stored without a stated purpose.</p></div>
       <div class="card reveal"><h4>SaaS and B2B</h4><p>Processor hooks tell analytics and messaging vendors to stop and erase, and the Action reviews every pull request.</p></div>
@@ -323,7 +323,7 @@ jobs:
       <details class="reveal"><summary>Does it handle children's data?</summary><p>Yes, from 0.7. A child's own consent doesn't count. Only their linked parent's or lawful guardian's does, once your app has checked them. dpdp-kit records how and when, refuses tracking and targeted advertising for children, and has age and guardian consent screens for React and React Native. Rule 10 asks you to check the parent is an identifiable adult, not that they are the child's parent.</p></details>
       <details class="reveal"><summary>Which Node.js versions?</summary><p>Node.js 20.19 or later. The package is ESM-only, and <code>require("dpdp-kit")</code> also works on those versions.</p></details>
       <details class="reveal"><summary>When do I need to have this in place?</summary><p>The DPDP Rules were notified on 13 November 2025. Most obligations, including notices, erasure, breaches, children and rights requests, start in May 2027 (Rule 1). Starting now leaves time to test.</p></details>
-      <details class="reveal"><summary>What if a legal reference is wrong?</summary><p>Every reference was checked against the official texts of the Act, the Rules and their corrigendum, but laws change. Report it as a <a href="https://github.com/yogesh2902/dpdp-kit/issues">GitHub issue</a>; it's treated as a bug.</p></details>
+      <details class="reveal"><summary>What if a legal reference is wrong?</summary><p>Every reference was checked against the official texts of the Act, the Rules, their corrigenda and the 2026 Removal of Difficulties Order, but laws change. Report it as a <a href="https://github.com/yogesh2902/dpdp-kit/issues">GitHub issue</a>; it's treated as a bug.</p></details>
       <details class="reveal"><summary>How can I help?</summary><p>Star the repo, try it in a project, and open issues for what's missing. Pull requests are welcome, especially for new database adapters.</p></details>
     </div>
   </div>

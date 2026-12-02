@@ -15,7 +15,7 @@ Each one shows the whole of dpdp-kit in about 150 lines of app code:
 - **`requireConsent`** blocks a promo SMS for anyone who didn't agree.
 - **`logAccess`** logs every support read of a customer record (Rule 6(1)(c)).
 - **`dpdpRouter`** serves the privacy centre under `/privacy`: consents, an objection to order SMS (Section 7(a)), the person's data (Section 11), requests with acknowledgements, a correction after an identity check (Section 12), and a nominee (Section 14).
-- **Withdrawal and account deletion** are carried out a year later (Rule 8(3)). Invoices are kept for 8 years under GST.
+- **Withdrawal and account deletion** are carried out a year later (Rule 8(3)). Invoices are kept for 8 years, a round figure for the GST record-keeping period (CGST Act, Section 36: 72 months from the due date of the annual return).
 - **Grievances** come with their 90-day deadline (Rule 14(3)).
 - **Breach records:** a compromised support account, the people it read found from the access log, and the 72-hour Board report (Rule 7).
 - **`npm run audit`** checks the data map against the schema, and fails when someone adds an unmapped personal field.

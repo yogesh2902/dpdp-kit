@@ -72,7 +72,7 @@ await dpdp.guardians.setAge(userId, { status: "adult", basis: "document", overri
 
 Moving someone the other way, to child, never needs an override.
 
-People with no age status recorded are treated as adults. Ask the age where you sign people up.
+People with no age status recorded are treated as adults. This is dpdp-kit's design default, not a legal position: for a product children are likely to use, it's a real risk. Ask the age where you sign people up. The [evidence report](../evidence/) lists anyone with no age status recorded under "What needs attention".
 
 ## Link and check the guardian
 
@@ -165,7 +165,7 @@ Someone who needs a guardian can withdraw a consent or object to a Section 7(a) 
 
 ### Legitimate uses
 
-Section 9(1) asks for a parent's consent "before processing any personal data of a child". Part B of the Fourth Schedule exempts some Section 7(b) uses, which suggests 9(1) reaches legitimate uses too. dpdp-kit doesn't block legitimate uses for children. Instead the audit warns (`child-legitimate-use`) for each legitimate use that isn't exempt. For each one, either find the Fourth Schedule item that covers it and set `childExempt`, or make it a consent purpose.
+Section 9(1) asks for a parent's consent "before processing any personal data of a child". Part B of the Fourth Schedule exempts some Section 7(b) uses, which suggests 9(1) reaches legitimate uses too. This is an open question: ask your lawyer. dpdp-kit doesn't block legitimate uses for children. Instead the audit warns (`child-legitimate-use`) for each legitimate use that isn't exempt. For each one, either find the Fourth Schedule item that covers it and set `childExempt`, or make it a consent purpose.
 
 ## The Fourth Schedule
 
@@ -187,7 +187,7 @@ purposes: {
 | A1 | A clinical establishment, mental health establishment or healthcare professional, for health services |
 | A2 | An allied healthcare professional, for a treatment or referral plan |
 | A3 | An educational institution, for tracking and behavioural monitoring in its educational activities, or for safety |
-| A4 | A crèche or child day care centre, for tracking for safety |
+| A4 | An individual in whose care children in a crèche or child day care centre are entrusted, for tracking for safety |
 | A5 | Transport for those, for tracking location during travel |
 | B1 | A function under a law, in the child's interest |
 | B2 | A subsidy, benefit, service, certificate, licence or permit under Section 7(b) |
@@ -207,7 +207,7 @@ const report = await dpdp.daily();
 report.children; // { cameOfAge: ["u_812", "u_907"] }
 ```
 
-Consents the guardian gave stay valid. You may ask the person to confirm them. From then on their own choices count. A guarded adult never changes on their own: record a change with `setAge()` and `override`.
+Consents the guardian gave stay valid. Neither the Act nor the Rules say this: it's dpdp-kit's default, and we recommend asking the new adult to confirm them. From then on their own choices count. A guarded adult never changes on their own: record a change with `setAge()` and `override`.
 
 A child counts as an adult from the start of `adultOn` in UTC, which is 5:30 am in India.
 

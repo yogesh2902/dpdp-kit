@@ -15,7 +15,7 @@ import {
   memoryStore,
   warningNotice,
 } from "../src/index.js";
-import { addPeriod } from "../src/inactivity.js";
+import { addPeriod, inactivityBounds } from "../src/inactivity.js";
 import { SQLITE_DDL, sqliteData, sqliteStore } from "../src/sqlite.js";
 import type { SubjectStore } from "../src/subjects.js";
 import { config as base } from "./fixtures/config.js";
@@ -108,6 +108,14 @@ describe("inactivity timing", () => {
       warnAt: "2030-05-30T00:00:00.000Z",
     });
     expect(new Date(addPeriod(at("2030-05-12T18:30:00.000Z"), "3y", -1)).toISOString()).toBe("2027-05-12T18:30:00.000Z");
+  });
+
+  it("counts from countFrom when it is set: the other reading of the Rules' commencement", () => {
+    const published = { ...cfg, countFrom: "2025-11-13" };
+    expect(inactivityStatus(published, subject("2025-01-01T00:00:00.000Z"))!.periodEnd).toBe("2028-11-12T18:30:00.000Z");
+    expect(inactivityStatus(published, subject("2026-03-01T00:00:00.000Z"))!.periodEnd).toBe("2029-03-01T00:00:00.000Z");
+    expect(inactivityBounds(published, "2028-11-13T00:00:00.000Z")).toHaveProperty("erase");
+    expect(inactivityBounds(cfg, "2028-11-13T00:00:00.000Z")).not.toHaveProperty("erase");
   });
 
   it("erases at the end of the period, or 48 hours after a late warning, and only once warned", () => {
@@ -506,6 +514,13 @@ describe("audit of inactivity", () => {
     ]);
     expect(codes({ class: "online-gaming", after: "30d", warnBefore: "30d", keep: ["account"] })).toEqual([["error", "inactivity-warning-too-long", undefined]]);
     expect(codes({ class: "online-gaming", after: "three years", keep: ["account"] })).toEqual([["error", "invalid-duration", undefined]]);
+  });
+
+  it("accepts countFrom between the Rules' publication and Rule 8 coming into force", () => {
+    for (const countFrom of ["2025-11-13", "2026-06-01", "2027-05-13"]) expect(codes({ class: "e-commerce", keep: ["account"], countFrom })).toEqual([]);
+    for (const countFrom of ["2025-11-12", "2027-05-14", "2026-02-30", "13 May 2027", 20270513]) {
+      expect(codes({ class: "e-commerce", keep: ["account"], countFrom })).toEqual([["error", "invalid-inactivity-start", undefined]]);
+    }
   });
 
   it("warns, from 0.7, when nothing is kept, and says the class is your declaration", () => {
