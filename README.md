@@ -642,7 +642,7 @@ Building this in now gives you time to test before those obligations start.
 
 On 2 December 2026, **Nidhi Bharti** checked every Section, Rule and Schedule reference on this site and in the README against the Gazette texts of the Act and the Rules. She is the founder of [Bhaviyo](https://bhaviyo.com), a DPDP and AI governance consultancy for Indian SaaS teams, and a software engineer with an LLB from Campus Law Centre, Faculty of Law, University of Delhi. Every reference pointed to the right provision. Where the wording said more or less than the law does, it has been corrected, and the places where dpdp-kit makes its own reading are labelled as such.
 
-Her review covers citations and wording. It is not legal advice, and it doesn't certify that any app using dpdp-kit is compliant: that depends on your own purposes, notices, contracts and processes.
+Her review covers the citations and wording, not your app: whether an app is compliant depends on its own purposes, notices, contracts and processes, so have your own lawyer review those.
 
 Report a wrong or outdated reference as an issue. It's treated as a bug.
 

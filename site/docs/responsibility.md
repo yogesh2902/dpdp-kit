@@ -79,4 +79,4 @@ Your company stays responsible for whatever its processors do on its behalf (Sec
 
 - **To plan:** every "Shared" and "Yours" row is a task for your team. The "Your company does" column is the list.
 - **With an auditor or the Board:** your config, the audit report, `dpdp-kit safeguards`, the consent history, the access log and breach records show what the system does; the rest of this map shows who owns the other parts.
-- **With your lawyer:** have them review your purposes, notices and retention periods. dpdp-kit's Section and Rule references are checked against the official texts (see [The law, mapped](../law/)), but they are not legal advice.
+- **With your lawyer:** have them review your purposes, notices and retention periods. dpdp-kit's Section and Rule references are checked against the official texts (see [The law, mapped](../law/)).
