@@ -72,7 +72,7 @@ await dpdp.guardians.setAge(userId, { status: "adult", basis: "document", overri
 
 Moving someone the other way, to child, never needs an override.
 
-People with no age status recorded are treated as adults. This is dpdp-kit's design default, not a legal position: for a product children are likely to use, it's a real risk. Ask the age where you sign people up. The [evidence report](../evidence/) lists anyone with no age status recorded under "What needs attention".
+People with no age status recorded are treated as adults. This is dpdp-kit's design default, not a legal position: for a product children are likely to use, it's a real risk. Ask the age where you sign people up. In releases after 0.7.0, the [evidence report](../evidence/) lists anyone with no age status recorded under "What needs attention".
 
 ## Link and check the guardian
 
