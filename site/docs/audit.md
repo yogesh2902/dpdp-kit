@@ -12,7 +12,7 @@ npx dpdp-kit init                                  # finds the schema itself
 npx dpdp-kit init --schema prisma/schema.prisma    # or say where it is
 ```
 
-Without `--schema` it looks, in order, for `prisma/schema.prisma` or a `prisma/schema/` folder, the `schema` in `drizzle.config.*` (one file or folder; with several, pass `--schema`), `src/db/schema.ts`, `src/models.ts`, and Supabase's `supabase/schemas/` and `supabase/migrations/`.
+Without `--schema` it looks, in order, for `prisma/schema.prisma` or a `prisma/schema/` folder, the `schema` in `drizzle.config.*` (one file or folder; with several, pass `--schema`), `src/db/schema.ts`, `src/models.ts`, and Supabase's `supabase/schemas/`, `supabase/migrations/`, or `.sql` files in `supabase/` itself.
 
 A table's own `id` is whose row it is for tables named for people (`users`, `customers`). A table that links to another people table uses the link instead: `project_members.user_id`, or `customers.user_id` when there's a `users` table. A foreign key to a people table outside the schema counts too, so a Supabase `profiles` table whose `id` references `auth.users` uses `id`.
 
@@ -92,11 +92,11 @@ A nested Mongoose field is named by its full path, such as `"leads.profile.phone
 
 ### Plain SQL and Supabase
 
-With no ORM schema, point `--schema` at the SQL instead: one `.sql` file, such as a `pg_dump --schema-only` or `supabase db dump`, or a folder of them, such as `supabase/migrations`. A folder's files are read in name order, the order migration tools run them in. A folder that also holds `.ts` or `.js` files is read as a Drizzle schema, so point at the SQL folder itself.
+With no ORM schema, point `--schema` at the SQL instead: one `.sql` file, such as a `pg_dump --schema-only` or `supabase db dump`, or a folder of them, such as `supabase/migrations`. A folder's files are read in name order, the order migration tools run them in. A folder with `.sql` files in it is read as SQL even if it holds code too, so `--schema supabase` never runs your Edge Functions; files under `supabase/functions/` are never imported at all. To read Drizzle tables or Mongoose models from a folder that also holds SQL migrations, point `--schema` at the schema file itself.
 
 It reads `CREATE TABLE` (with `IF NOT EXISTS`, `NOT NULL`, `DEFAULT`, `PRIMARY KEY`, `UNIQUE`, `REFERENCES … ON DELETE`, and table constraints) and the `ALTER TABLE` changes after it: `ADD COLUMN [IF NOT EXISTS]`, `DROP COLUMN`, `RENAME`, `ALTER COLUMN … SET` or `DROP NOT NULL` and `TYPE`, `ADD` and `DROP CONSTRAINT`, and `DROP TABLE`. Everything else is skipped: functions, triggers, policies, `do $$ … $$` blocks, grants, comments and inserts. The SQL is parsed, never run.
 
-Tables in `public` are named without the schema (`profiles`); tables in other schemas keep it (`billing.invoices`), and so must the data map. A foreign key to a table the SQL doesn't create, such as Supabase's `auth.users`, is kept as it is. Bare names are lowercased, as Postgres does; quoted names keep their case. SQLite and MySQL table definitions are read too.
+Tables in `public` are named without the schema (`profiles`, or `public.profiles` in the data map); tables in other schemas keep it (`billing.invoices`), and so must the data map. Supabase creates `auth.users` and `storage.objects` itself, so they're never in your SQL: a data map table in a schema your SQL doesn't define is left unchecked, while one in `public`, or in a schema your SQL creates, must exist. Account deletion still counts it, so a held table that references `auth.users` with `ON DELETE CASCADE` is caught. A foreign key to a table the SQL doesn't create keeps its name (`auth.users`). Bare names are lowercased, as Postgres does; quoted names keep their case. SQLite and MySQL table definitions are read too.
 
 From code, `checkSchema(config, drizzleSchema(schema))` returns the same issues. `drizzleSchema` comes from `dpdp-kit/drizzle`, `prismaSchema(text)` from `dpdp-kit/prisma`, `mongooseSchema(models)` from `dpdp-kit/mongodb`, and `sqlSchema(text)` from `dpdp-kit`. Mongoose models are tables named after their collections, with the model name as a key; nested fields are paths like `profile.phone`, and `id` means `_id`.
 

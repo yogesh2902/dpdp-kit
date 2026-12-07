@@ -246,6 +246,91 @@ describe("audit --schema with plain SQL", () => {
   });
 });
 
+describe("a Supabase folder with Edge Functions", () => {
+  const imported = () => (globalThis as Record<string, unknown>).__dpdpEdgeFunctionImported;
+
+  it("reads supabase/ as SQL, says how to read code instead, and never imports the functions", async () => {
+    const lines: string[] = [];
+    const schema = await loadSchema(supabase, (l) => lines.push(l));
+    expect(schema.tables.map((t) => t.name)).toEqual(["profiles", "orders"]);
+    expect(lines).toEqual([]); // Edge Functions don't count as schema code
+    expect(imported()).toBeUndefined();
+  });
+
+  it("says when a folder with SQL also holds code it didn't run", async () => {
+    const dir = tmp();
+    cpSync(migrations, join(dir, "db/migrations"), { recursive: true });
+    writeFileSync(join(dir, "db/schema.ts"), 'throw new Error("ran schema.ts");\n');
+    const lines: string[] = [];
+    expect((await loadSchema(join(dir, "db"), (l) => lines.push(l))).tables.map((t) => t.name)).toEqual(["profiles", "orders"]);
+    expect(lines.join("\n")).toMatch(/as SQL .*point --schema at the file that defines them, e\.g\. .*schema\.ts/);
+  });
+
+  it("refuses to import an Edge Function, even when pointed at one", async () => {
+    await expect(loadSchema(join(supabase, "functions/notify-everyone/index.ts"))).rejects.toThrow(/is a Supabase Edge Function/);
+    await expect(loadSchema(join(supabase, "functions"))).rejects.toThrow(/is a Supabase Edge Function/);
+    expect(imported()).toBeUndefined();
+  });
+
+  it("audits supabase/ from the command line, and init finds .sql files kept in supabase/ itself", async () => {
+    const dir = tmp();
+    cpSync(join(supabase, "functions"), join(dir, "supabase/functions"), { recursive: true });
+    cpSync(join(migrations, "20240101000000_init.sql"), join(dir, "supabase/app-schema.sql"));
+    writeFileSync(join(dir, "dpdp.config.ts"), `export default ${JSON.stringify({ fiduciary: { name: "Yum" }, purposes: { account: { basis: "consent", retain: "while-active" } }, data: {} })};\n`);
+    const { out } = await run(runAudit, ["--schema", "supabase"], dir);
+    expect(out).toContain("schema.profiles.email");
+    const lines: string[] = [];
+    expect(await runInit(["--stdout"], dir, (l) => lines.push(l))).toBe(0);
+    expect(lines.join("\n")).toContain("started this from supabase,");
+    expect(imported()).toBeUndefined();
+  });
+});
+
+describe("tables Supabase manages", () => {
+  const base = {
+    fiduciary: { name: "Yum" },
+    purposes: { account: { basis: "consent", retain: "while-active" } },
+    notPersonal: ["profiles.*", "orders.*"],
+  } as const;
+  const check = async (data: DpdpConfig<string>["data"]) => codes(checkSchema({ ...base, data } as unknown as DpdpConfig<string>, await loadSchema(migrations)));
+
+  it("doesn't look for auth.users or storage.objects, which the project's SQL never creates", async () => {
+    expect(
+      await check({
+        google_account: { table: "auth.users", subject: "id", fields: { email: { category: "contact", purposes: ["account"] } } },
+        avatars: { table: "storage.objects", subject: "owner", fields: { name: { category: "identity", purposes: ["account"] } } },
+      }),
+    ).toEqual([]);
+  });
+
+  it("still fails on a mistyped table in a schema the SQL defines", async () => {
+    const field = { full_name: { category: "identity", purposes: ["account"] } };
+    expect(await check({ p: { table: "public.profiles", subject: "id", fields: field } })).toEqual([]);
+    expect(await check({ p: { table: "public.profile", subject: "id", fields: field } })).toEqual(["error:unknown-table:data.p.table"]);
+    expect(await check({ p: { table: "profile", subject: "id", fields: field } })).toEqual(["error:unknown-table:data.p.table"]);
+    const schema = sqlSchema("create schema if not exists private; create table public.users (id uuid);");
+    expect(schema.schemas).toEqual(["public", "private"]);
+    expect(codes(checkSchema({ ...base, notPersonal: [], data: { x: { table: "private.users", subject: "id", fields: {} } } } as unknown as DpdpConfig<string>, schema))).toEqual([
+      "error:unknown-table:data.x.table",
+    ]);
+  });
+
+  it("knows deleting an account deletes the auth.users row, so a held table must not cascade from it", async () => {
+    const schema = sqlSchema(`
+      create table public.invoices (id bigint primary key, user_id uuid not null references auth.users on delete cascade, gstin text);
+    `);
+    const config = {
+      ...base,
+      notPersonal: [],
+      data: {
+        account: { table: "auth.users", subject: "id", fields: { email: { category: "contact", purposes: ["account"] } } },
+        invoices: { table: "invoices", subject: "user_id", fields: {}, legalHold: { reason: "GST", keep: "8y", then: "anonymise" } },
+      },
+    } as unknown as DpdpConfig<string>;
+    expect(codes(checkSchema(config, schema))).toEqual(["error:held-rows-cascade:schema.invoices.user_id"]);
+  });
+});
+
 describe("dpdp-kit init from plain SQL", () => {
   it("links profiles to auth.users, and the config it writes passes the audit", async () => {
     const schema = await loadSchema(migrations);

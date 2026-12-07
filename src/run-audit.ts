@@ -67,12 +67,19 @@ export function formatGithubAnnotations(
     .join("\n");
 }
 
-/** Schema files in a folder, as drizzle-kit reads them: every module except declarations and tests. */
+/** Supabase Edge Functions: server code (Deno), never a schema, and never imported. */
+const EDGE_FUNCTION = /(^|[\\/])supabase[\\/]functions([\\/]|$)/;
+
+/**
+ * Schema files in a folder, as drizzle-kit reads them: every module except declarations, tests and
+ * Supabase Edge Functions.
+ */
 function moduleFiles(dir: string): string[] {
   return readdirSync(dir, { recursive: true, encoding: "utf8" })
     .filter((f) => /\.(ts|mts|cts|js|mjs|cjs)$/.test(f) && !/\.d\.[mc]?ts$/.test(f) && !/(^|[\\/])node_modules[\\/]/.test(f) && !/\.(test|spec)\./.test(f))
     .sort()
-    .map((f) => join(dir, f));
+    .map((f) => join(dir, f))
+    .filter((f) => !EDGE_FUNCTION.test(resolve(f)));
 }
 
 /**
@@ -80,6 +87,9 @@ function moduleFiles(dir: string): string[] {
  * exports, or else Drizzle tables.
  */
 export async function loadDrizzleSchema(file: string): Promise<Schema> {
+  if (EDGE_FUNCTION.test(resolve(file))) {
+    throw new Error(`${file} is a Supabase Edge Function, not a schema, so it isn't run. Point --schema at the .sql files that create your tables, e.g. supabase/migrations.`);
+  }
   const mod = statSync(file).isDirectory()
     ? Object.assign({}, ...(await Promise.all(moduleFiles(file).map(loadModule))))
     : await loadModule(file);
@@ -137,15 +147,29 @@ const sqlFiles = (dir: string) =>
     .sort();
 
 /**
- * A Prisma schema (.prisma file or a folder of them), plain SQL (a .sql file, or a folder of .sql
- * files and no schema modules), or else a Drizzle or Mongoose schema module.
+ * A Prisma schema (.prisma file or a folder of them), plain SQL (a .sql file, or a folder with .sql
+ * files in it), or else a Drizzle or Mongoose schema module (a file, or a folder of them).
+ *
+ * A folder with .sql files is read as SQL even when it also holds TypeScript or JavaScript, so
+ * pointing at `supabase/` never runs its Edge Functions or other server code. `log` says so, and how
+ * to read the modules instead: point at the schema file itself.
  */
-export function loadSchema(path: string): Promise<Schema> {
+export function loadSchema(path: string, log?: (line: string) => void): Promise<Schema> {
   const dir = statSync(path).isDirectory();
   const prisma = path.endsWith(".prisma") || (dir && readdirSync(path, { recursive: true, encoding: "utf8" }).some((f) => f.endsWith(".prisma")));
   if (prisma) return loadPrismaSchema(path);
-  const sql = path.endsWith(".sql") || (dir && sqlFiles(path).length > 0 && moduleFiles(path).length === 0);
-  return sql ? loadSqlSchema(path) : loadDrizzleSchema(path);
+  if (path.endsWith(".sql")) return loadSqlSchema(path);
+  if (dir && sqlFiles(path).length > 0) {
+    const modules = moduleFiles(path);
+    if (modules.length > 0) {
+      log?.(
+        `Reading ${path} as SQL (its .sql files). It also holds code, which isn't run. ` +
+          `For a Drizzle schema or Mongoose models instead, point --schema at the file that defines them, e.g. ${relative(process.cwd(), modules[0]!)}.`,
+      );
+    }
+    return loadSqlSchema(path);
+  }
+  return loadDrizzleSchema(path);
 }
 
 /** A command's name, its `--help` text, and its options: `"value"` for `--out <file>`, `"switch"` for `--force`. */
@@ -219,7 +243,9 @@ Options:
                            .prisma files), a file that exports Mongoose models, e.g. src/models.ts,
                            or plain SQL: a .sql file, or a folder of them run in name order, e.g.
                            supabase/migrations (CREATE TABLE and ALTER TABLE are read; functions,
-                           policies and other statements are skipped)
+                           policies and other statements are skipped). A folder with .sql files is
+                           read as SQL, and code in it is never run; for Drizzle or Mongoose, point
+                           at the schema file
   --strict                 Fail on warnings too
   --format text|github     github also prints GitHub Actions annotations, so problems show on the pull request
   -h, --help               Show this help
@@ -287,7 +313,7 @@ export async function runAudit(argv: readonly string[], cwd: string, log: (line:
   }
   const config = await loadConfig(file);
   const issues = audit(config);
-  if (schemaFile) issues.push(...checkSchema(config, await loadSchema(schemaFile)));
+  if (schemaFile) issues.push(...checkSchema(config, await loadSchema(schemaFile, log)));
   if (format === "github" && issues.length > 0) {
     log(formatGithubAnnotations(issues, { config: file, schema: schemaFile }, process.env.GITHUB_WORKSPACE ?? cwd));
   }

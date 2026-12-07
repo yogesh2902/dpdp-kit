@@ -419,25 +419,33 @@ function readTableConstraint(c: Cursor, table: Table): boolean {
  *
  * Tables in `public` (or with no schema) are named without it, `profiles`; others keep theirs,
  * `billing.invoices`. A reference to a table outside the SQL, such as Supabase's `auth.users`,
- * keeps its name too. Bare names are lowercased, as Postgres does; quoted names keep their case.
+ * keeps its name too. `schemas` lists the database schemas the SQL defines (`public` always), so
+ * `checkSchema()` leaves tables in other schemas, such as `auth` and `storage`, unchecked. Bare names are lowercased, as Postgres does; quoted names keep their case.
  *
  * Pass the files of a migrations folder joined in the order they run.
  */
 export function sqlSchema(sql: string): Schema {
   const tables = new Map<string, Table>();
+  const schemas = new Set(["public"]);
   for (const tokens of statements(sql)) {
     const c = new Cursor(tokens);
-    if (c.accept("create")) createTable(c, tables);
+    if (c.accept("create", "schema")) {
+      c.accept("if", "not", "exists");
+      const name = c.name();
+      if (name !== undefined) schemas.add(name);
+    } else if (c.accept("create")) createTable(c, tables);
     else if (c.accept("alter", "table")) alterTable(c, tables);
     else if (c.accept("drop", "table")) {
       c.accept("if", "exists");
       for (const item of c.rest()) tables.delete(tableName(new Cursor(item).qualified()));
     }
   }
+  for (const t of tables.keys()) if (t.includes(".")) schemas.add(t.slice(0, t.indexOf(".")));
   return {
     tables: [...tables.values()].map(
       (t): SchemaTable => ({ name: t.name, columns: t.columns, ...(t.refs.length > 0 ? { references: t.refs.map((r) => r.ref) } : {}) }),
     ),
+    schemas: [...schemas],
   };
 }
 

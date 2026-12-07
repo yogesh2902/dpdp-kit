@@ -14,7 +14,7 @@ Usage:
   init writes a starter dpdp.config.ts from your schema: personal-looking columns mapped to one
   purpose, with TODOs where you have to decide. Without --schema it looks for prisma/schema.prisma,
   prisma/schema/, the schema in drizzle.config.*, src/db/schema.ts, src/models.ts,
-  supabase/schemas/ and supabase/migrations/. It won't overwrite a config unless you pass --force;
+  supabase/schemas/, supabase/migrations/ and .sql files in supabase/. It won't overwrite a config unless you pass --force;
   --stdout prints the config instead.
 
   audit checks your data map and purposes. With --schema, also compares the data map with your
@@ -26,7 +26,8 @@ Options:
   --schema <file>   Drizzle schema file (Postgres, MySQL or SQLite), e.g. src/db/schema.ts (or a folder of them),
                     or Prisma schema, e.g. prisma/schema.prisma (or a folder of .prisma files)
                     or a file that exports Mongoose models, e.g. src/models.ts
-                    or plain SQL, e.g. schema.sql (or a folder of .sql files, e.g. supabase/migrations)
+                    or plain SQL, e.g. schema.sql (or a folder of .sql files, e.g. supabase/migrations;
+                    a folder with .sql files is read as SQL, and code in it is never run)
   --strict          Fail on warnings too
   --format github   Also print GitHub Actions annotations, so problems show on the pull request
 

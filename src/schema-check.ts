@@ -40,6 +40,22 @@ export interface SchemaTable {
 /** Your database schema in a neutral shape. `drizzleSchema()`, `prismaSchema()`, `mongooseSchema()` and `sqlSchema()` build one. */
 export interface Schema {
   tables: readonly SchemaTable[];
+  /**
+   * The database schemas (namespaces) the source defines, from `sqlSchema()`: `public`, and any
+   * other it creates. A data map table in another schema, such as Supabase's `auth.users`, is managed
+   * outside your SQL, so the drift check doesn't look for it. `public.profiles` names `profiles`.
+   */
+  schemas?: readonly string[];
+}
+
+/**
+ * Whether a data map table lives in a database schema the schema source doesn't define, so it
+ * can't be checked: Supabase's `auth.users` against a project's SQL. Only SQL schemas say which
+ * database schemas they define; with any other source, every table is expected.
+ */
+export function outsideSchema(schema: Schema, table: string): boolean {
+  const dot = table.indexOf(".");
+  return schema.schemas !== undefined && dot > 0 && !schema.schemas.includes(table.slice(0, dot));
 }
 
 /** dpdp-kit's own tables (`dpdp_consent_events`…) are never checked. */
@@ -123,11 +139,14 @@ export function checkSchema(config: DpdpConfig<string>, schema: Schema): Issue[]
   const byName = new Map<string, SchemaTable>();
   for (const table of schema.tables) if (!byName.has(table.name)) byName.set(table.name, table);
   for (const table of schema.tables) if (table.key && !byName.has(table.key)) byName.set(table.key, table);
+  if (schema.schemas) for (const table of schema.tables) if (!table.name.includes(".") && !byName.has(`public.${table.name}`)) byName.set(`public.${table.name}`, table);
+  const outside = (name: string) => outsideSchema(schema, name);
 
   // 1. The data map must point at real tables and columns.
   const mapped = new Map<string, SchemaColumn[]>();
   for (const [key, def] of Object.entries(config.data ?? {})) {
     const table = byName.get(def.table);
+    if (!table && outside(def.table)) continue; // e.g. auth.users: not in your SQL, so nothing to compare
     if (!table) {
       issues.push({
         level: "error",
@@ -202,7 +221,7 @@ export function checkSchema(config: DpdpConfig<string>, schema: Schema): Issue[]
   }
 
   // 4. A table under a legal hold must survive deleting the rows it points at.
-  issues.push(...checkHeldReferences(config, byName));
+  issues.push(...checkHeldReferences(config, byName, outside));
 
   return issues;
 }
@@ -214,10 +233,12 @@ export function checkSchema(config: DpdpConfig<string>, schema: Schema): Issue[]
  * whose rows they are (so they can't be anonymised when the hold ends), and RESTRICT or NO ACTION
  * make the deletion fail for as long as the held rows exist.
  */
-function checkHeldReferences(config: DpdpConfig<string>, byName: Map<string, SchemaTable>): Issue[] {
+function checkHeldReferences(config: DpdpConfig<string>, byName: Map<string, SchemaTable>, outside: (name: string) => boolean): Issue[] {
   const issues: Issue[] = [];
   const entries = Object.entries(config.data ?? {});
-  const deleted = new Set(entries.filter(([, def]) => !def.legalHold).flatMap(([, def]) => (byName.get(def.table) ? [byName.get(def.table)!.name] : [])));
+  // A table outside your SQL (auth.users) is still deleted with the account when the data map has it.
+  const deletedName = (table: string) => byName.get(table)?.name ?? (outside(table) ? table : undefined);
+  const deleted = new Set(entries.filter(([, def]) => !def.legalHold).flatMap(([, def]) => (deletedName(def.table) ? [deletedName(def.table)!] : [])));
   for (const [key, def] of entries) {
     const hold = def.legalHold;
     const held = byName.get(def.table);

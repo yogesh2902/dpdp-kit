@@ -248,12 +248,13 @@ function detectSchema(cwd: string): string | undefined {
     // Several files or a glob: init reads one file or folder, so ask for --schema.
     if (paths.length === 1 && !paths[0]!.includes("*") && existsSync(resolve(cwd, paths[0]!))) return paths[0]!.replace(/^\.\//, "");
   }
-  // Supabase: declarative schemas, else the migrations that build the tables.
+  // Supabase: declarative schemas, else the migrations that build the tables, else .sql files kept
+  // in supabase/ itself. Only .sql is read there: never the Edge Functions in supabase/functions.
   const sqlDir = (p: string) => (at(p) && statSync(resolve(cwd, p)).isDirectory() && readdirSync(resolve(cwd, p)).some((f) => f.endsWith(".sql")) ? p : undefined);
-  return at("src/db/schema.ts") ?? at("src/models.ts") ?? sqlDir("supabase/schemas") ?? sqlDir("supabase/migrations");
+  return at("src/db/schema.ts") ?? at("src/models.ts") ?? sqlDir("supabase/schemas") ?? sqlDir("supabase/migrations") ?? sqlDir("supabase");
 }
 
-const SCHEMA_PLACES = "prisma/schema.prisma, prisma/schema/, the schema in drizzle.config.*, src/db/schema.ts, src/models.ts, supabase/schemas/ and supabase/migrations/";
+const SCHEMA_PLACES = "prisma/schema.prisma, prisma/schema/, the schema in drizzle.config.*, src/db/schema.ts, src/models.ts, supabase/schemas/, supabase/migrations/ and .sql files in supabase/";
 
 export const INIT_COMMAND: CommandSpec = {
   name: "init",
@@ -319,7 +320,7 @@ export async function runInit(argv: readonly string[], cwd: string, log: (line: 
     log(`Schema file not found: ${schemaPath}`);
     return 1;
   }
-  const plan = planInit(await loadSchema(resolve(cwd, schemaPath)));
+  const plan = planInit(await loadSchema(resolve(cwd, schemaPath), stdout ? undefined : log));
   const text = renderConfig(plan, { name: packageName(cwd) ?? "TODO", schemaPath });
   if (stdout) {
     log(text.trimEnd());
