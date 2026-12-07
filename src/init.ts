@@ -68,9 +68,9 @@ function peopleWord(table: SchemaTable): string | undefined {
  * The column that says whose row it is. A people table's own id, unless the table links to another
  * people table: `project_members.user_id`, `customers.user_id` (when there's a `users` table), or a
  * foreign key to one. Then the person is the one in that other table, and erasure looks them up by
- * the link.
+ * the link. A link to a people table outside the schema (`auth.users`) counts too.
  */
-function subjectColumn(table: SchemaTable, people: readonly SchemaTable[]): SchemaColumn | undefined {
+function subjectColumn(table: SchemaTable, people: readonly SchemaTable[], known: ReadonlySet<string>): SchemaColumn | undefined {
   const others = people.filter((p) => p !== table);
   // Only tables named for people alone (`users`, not `org_users`) count as where a link points.
   const otherWords = new Set(others.filter((p) => names(p).some((n) => tokenize(n).length === 1)).map(peopleWord));
@@ -79,8 +79,10 @@ function subjectColumn(table: SchemaTable, people: readonly SchemaTable[]): Sche
     .filter((c) => c.tokens !== undefined)
     .sort((a, b) => a.tokens!.length - b.tokens!.length);
   const otherNames = new Set(others.flatMap(names));
+  // A people table the schema doesn't define counts too: Supabase's auth.users, which profiles.id references.
+  const external = (ref: string) => !known.has(ref) && isPeopleTable({ name: ref.slice(ref.lastIndexOf(".") + 1), columns: [] });
   const referenced = (table.references ?? [])
-    .filter((ref) => ref.columns.length === 1 && otherNames.has(ref.table))
+    .filter((ref) => ref.columns.length === 1 && (otherNames.has(ref.table) || external(ref.table)))
     .map((ref) => table.columns.find((c) => c.name === ref.columns[0]))
     .find((c) => c !== undefined);
   if (isPeopleTable(table)) {
@@ -117,10 +119,11 @@ function eraseFor(column: SchemaColumn, guess: PersonalGuess): { erase?: InitEra
 export function planInit(schema: Schema): InitPlan {
   const tables = schema.tables.filter((t) => !t.name.startsWith(OWN_TABLE_PREFIX));
   const people = tables.filter(isPeopleTable);
+  const known = new Set(schema.tables.flatMap(names));
   const plan: InitPlan = { tables: [], notPersonal: [] };
   // The people themselves first (users), then what refers to them.
   for (const table of [...tables.filter(isPeopleTable), ...tables.filter((t) => !isPeopleTable(t))]) {
-    const subject = subjectColumn(table, people);
+    const subject = subjectColumn(table, people, known);
     const fields: InitField[] = [];
     for (const column of table.columns) {
       if (column === subject || names(column).some((n) => ID_COLUMNS.has(n))) continue;
@@ -245,10 +248,12 @@ function detectSchema(cwd: string): string | undefined {
     // Several files or a glob: init reads one file or folder, so ask for --schema.
     if (paths.length === 1 && !paths[0]!.includes("*") && existsSync(resolve(cwd, paths[0]!))) return paths[0]!.replace(/^\.\//, "");
   }
-  return at("src/db/schema.ts") ?? at("src/models.ts");
+  // Supabase: declarative schemas, else the migrations that build the tables.
+  const sqlDir = (p: string) => (at(p) && statSync(resolve(cwd, p)).isDirectory() && readdirSync(resolve(cwd, p)).some((f) => f.endsWith(".sql")) ? p : undefined);
+  return at("src/db/schema.ts") ?? at("src/models.ts") ?? sqlDir("supabase/schemas") ?? sqlDir("supabase/migrations");
 }
 
-const SCHEMA_PLACES = "prisma/schema.prisma, prisma/schema/, the schema in drizzle.config.*, src/db/schema.ts and src/models.ts";
+const SCHEMA_PLACES = "prisma/schema.prisma, prisma/schema/, the schema in drizzle.config.*, src/db/schema.ts, src/models.ts, supabase/schemas/ and supabase/migrations/";
 
 export const INIT_COMMAND: CommandSpec = {
   name: "init",
@@ -264,7 +269,8 @@ It won't overwrite a config unless you pass --force.
 
 Options:
   --schema <file>   Drizzle schema file (Postgres, MySQL or SQLite) or a folder of them, Prisma schema
-                    (schema.prisma or a folder of .prisma files), or a file that exports Mongoose models
+                    (schema.prisma or a folder of .prisma files), a file that exports Mongoose models,
+                    or plain SQL (a .sql file, or a folder of them such as supabase/migrations)
   --out <file>      Where to write the config (default: dpdp.config.ts)
   --stdout          Print the config instead of writing it
   --force           Overwrite a config that already exists
@@ -305,7 +311,7 @@ export async function runInit(argv: readonly string[], cwd: string, log: (line: 
   if (!schemaPath) {
     log(
       `No schema found. Looked for ${SCHEMA_PLACES}.\n` +
-        "Point at yours with --schema: a Drizzle schema file, a Prisma schema, or a file that exports Mongoose models.",
+        "Point at yours with --schema: a Drizzle schema file, a Prisma schema, a file that exports Mongoose models, or SQL (a .sql file or a folder of them).",
     );
     return 1;
   }

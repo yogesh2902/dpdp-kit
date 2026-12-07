@@ -179,6 +179,7 @@ export { type AccessLogOptions, CONSENT_REQUIRED_BODY, type GuardOptions } from 
 export { isNoticeLanguage, NOTICE_LANGUAGES, type NoticeLanguage } from "./languages.js";
 export { type Confidence, guessPersonal, type PersonalGuess, tokenize } from "./personal.js";
 export { checkSchema, type Schema, type SchemaColumn, type SchemaTable } from "./schema-check.js";
+export { sqlSchema } from "./sql-schema.js";
 export {
   type ConsentAction,
   type ConsentEvent,

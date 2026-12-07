@@ -37,7 +37,7 @@ export interface SchemaTable {
   references?: readonly SchemaReference[];
 }
 
-/** Your database schema in a neutral shape. `drizzleSchema()`, `prismaSchema()` and `mongooseSchema()` build one. */
+/** Your database schema in a neutral shape. `drizzleSchema()`, `prismaSchema()`, `mongooseSchema()` and `sqlSchema()` build one. */
 export interface Schema {
   tables: readonly SchemaTable[];
 }

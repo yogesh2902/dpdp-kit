@@ -1,5 +1,5 @@
 name: DPDP Kit Audit
-description: Fail CI when personal data has no purpose under India's DPDP Act. Reads Drizzle, Prisma and Mongoose schemas.
+description: Fail CI when personal data has no purpose under India's DPDP Act. Reads Drizzle, Prisma, Mongoose and SQL schemas.
 author: dpdp-kit
 branding:
   icon: shield
@@ -11,7 +11,7 @@ inputs:
     required: false
     default: ""
   schema:
-    description: Schema to check for drift. A Drizzle schema (src/db/schema.ts), a Prisma schema (prisma/schema.prisma, or a folder of .prisma files), or a file that exports Mongoose models (src/models.ts). Leave empty to skip the drift check.
+    description: Schema to check for drift. A Drizzle schema (src/db/schema.ts), a Prisma schema (prisma/schema.prisma, or a folder of .prisma files), a file that exports Mongoose models (src/models.ts), or SQL (a .sql file, or a folder such as supabase/migrations). Leave empty to skip the drift check.
     required: false
     default: ""
   strict:

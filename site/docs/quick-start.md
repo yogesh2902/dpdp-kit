@@ -11,7 +11,7 @@ npm install dpdp-kit
 
 ## 2. Declare your data
 
-Write a first draft of `dpdp.config.ts` from your Drizzle, Prisma or Mongoose schema:
+Write a first draft of `dpdp.config.ts` from your Drizzle, Prisma, Mongoose or SQL schema (for Supabase, `supabase/migrations`):
 
 ```bash
 npx dpdp-kit init
@@ -54,7 +54,7 @@ Every option is explained in [Declare your data](../config/).
 npx dpdp-kit audit --schema src/db/schema.ts
 ```
 
-It exits with code 1 on errors, so it can gate CI. `--schema` also compares the data map with your Drizzle schema, or your Prisma schema with `--schema prisma/schema.prisma`. See [Audit and CI](../audit/).
+It exits with code 1 on errors, so it can gate CI. `--schema` also compares the data map with your Drizzle schema, your Prisma schema with `--schema prisma/schema.prisma`, or your SQL with `--schema supabase/migrations`. See [Audit and CI](../audit/).
 
 ## 4. Create the dpdp instance
 

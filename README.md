@@ -14,8 +14,8 @@ Three steps, in under five minutes:
 
 ```bash
 npm install dpdp-kit
-npx dpdp-kit init                                  # reads your Prisma, Drizzle or Mongoose schema, writes dpdp.config.ts
-npx dpdp-kit audit --schema prisma/schema.prisma   # or src/db/schema.ts, or src/models.ts
+npx dpdp-kit init                                  # reads your Prisma, Drizzle, Mongoose or SQL schema, writes dpdp.config.ts
+npx dpdp-kit audit --schema prisma/schema.prisma   # or src/db/schema.ts, src/models.ts, supabase/migrations
 ```
 
 1. **Install.** Node.js 20.19 or later.
@@ -68,6 +68,7 @@ The package is ESM-only; `require("dpdp-kit")` also works on Node.js 20.19 and l
 | Any other Postgres client | `dpdp-kit/postgres` | |
 | MySQL 8 (mysql2, Prisma) | `dpdp-kit/mysql` (from 0.6) | `--schema` with your Drizzle or Prisma schema |
 | SQLite (node:sqlite, better-sqlite3, libsql/Turso) | `dpdp-kit/sqlite` (from 0.6) | `--schema` with your Drizzle or Prisma schema |
+| Supabase, or tables written in plain SQL | `dpdp-kit/postgres`, over a direct Postgres connection | `--schema supabase/migrations` (or any `.sql` file or folder) |
 
 **Start from a working app:** [`examples/`](examples/) has the same shop on Express + Prisma + Postgres, on Express + Mongoose + MongoDB, and on Next.js + SQLite with the ready-made consent screen and privacy centre, plus an Expo app with the React Native screens. A script takes each one through a year of customers, support, a breach and erasure. CI runs it on every change.
 
@@ -139,12 +140,13 @@ The same checks run when the app starts: `createDpdp` throws if the config has e
 
 ### Catch schema drift
 
-A data map is only useful while it matches the database. Point the audit at your Drizzle schema (Postgres, MySQL or SQLite), your Prisma schema or your Mongoose models:
+A data map is only useful while it matches the database. Point the audit at your Drizzle schema (Postgres, MySQL or SQLite), your Prisma schema, your Mongoose models, or the SQL that creates your tables:
 
 ```bash
 npx dpdp-kit audit --schema src/db/schema.ts
 npx dpdp-kit audit --schema prisma/schema.prisma   # or a folder of .prisma files
 npx dpdp-kit audit --schema src/models.ts          # a file that exports Mongoose models
+npx dpdp-kit audit --schema supabase/migrations    # plain SQL: a .sql file, or a folder of them
 ```
 
 ```
@@ -196,7 +198,7 @@ jobs:
       - run: npm ci                       # so your config can import dpdp-kit
       - uses: yogesh2902/dpdp-kit@v0
         with:
-          schema: src/db/schema.ts        # optional: Drizzle, prisma/schema.prisma or Mongoose models
+          schema: src/db/schema.ts        # optional: Drizzle, prisma/schema.prisma, Mongoose models or SQL (supabase/migrations)
           # config: dpdp.config.ts        # default: found automatically
           # strict: true                  # fail on warnings too
           # working-directory: apps/api   # for monorepos

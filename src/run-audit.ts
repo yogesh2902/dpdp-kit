@@ -116,10 +116,36 @@ export async function loadPrismaSchema(path: string): Promise<Schema> {
   return schema;
 }
 
-/** A Prisma schema (.prisma file or a folder of them), or else a Drizzle schema module. */
+/**
+ * Read plain SQL: a .sql file, or every .sql file in a folder (a migrations folder, such as
+ * supabase/migrations), in file name order, which is the order migration tools run them in.
+ */
+export async function loadSqlSchema(path: string): Promise<Schema> {
+  const files = statSync(path).isDirectory() ? sqlFiles(path).map((f) => join(path, f)) : [path];
+  const { sqlSchema } = await import("./sql-schema.js");
+  // A file needn't end with a semicolon, so each one ends its last statement.
+  const schema = sqlSchema(files.map((f) => readFileSync(f, "utf8")).join("\n;\n"));
+  if (schema.tables.length === 0) {
+    throw new Error(`${path} has no CREATE TABLE statements. Point --schema at the .sql file or folder (e.g. supabase/migrations) that creates your tables.`);
+  }
+  return schema;
+}
+
+const sqlFiles = (dir: string) =>
+  readdirSync(dir, { recursive: true, encoding: "utf8" })
+    .filter((f) => f.endsWith(".sql") && !/(^|[\\/])node_modules[\\/]/.test(f))
+    .sort();
+
+/**
+ * A Prisma schema (.prisma file or a folder of them), plain SQL (a .sql file, or a folder of .sql
+ * files and no schema modules), or else a Drizzle or Mongoose schema module.
+ */
 export function loadSchema(path: string): Promise<Schema> {
-  const prisma = path.endsWith(".prisma") || (statSync(path).isDirectory() && readdirSync(path, { recursive: true, encoding: "utf8" }).some((f) => f.endsWith(".prisma")));
-  return prisma ? loadPrismaSchema(path) : loadDrizzleSchema(path);
+  const dir = statSync(path).isDirectory();
+  const prisma = path.endsWith(".prisma") || (dir && readdirSync(path, { recursive: true, encoding: "utf8" }).some((f) => f.endsWith(".prisma")));
+  if (prisma) return loadPrismaSchema(path);
+  const sql = path.endsWith(".sql") || (dir && sqlFiles(path).length > 0 && moduleFiles(path).length === 0);
+  return sql ? loadSqlSchema(path) : loadDrizzleSchema(path);
 }
 
 /** A command's name, its `--help` text, and its options: `"value"` for `--out <file>`, `"switch"` for `--force`. */
@@ -183,14 +209,17 @@ export const AUDIT_COMMAND: CommandSpec = {
   usage: `Usage: dpdp-kit audit [--config <file>] [--schema <file>] [--strict] [--format text|github]
 
 Checks your data map and purposes, and exits 1 on errors. With --schema, also compares the data map
-with your Drizzle, Prisma or Mongoose schema: personal-looking columns missing from the map, map
-entries that no longer exist, and erase settings a column can't take.
+with your Drizzle, Prisma, Mongoose or plain SQL schema: personal-looking columns missing from the
+map, map entries that no longer exist, and erase settings a column can't take.
 
 Options:
   ${CONFIG_HELP}
   --schema <file>          Drizzle schema file (Postgres, MySQL or SQLite), e.g. src/db/schema.ts (or a
                            folder of them), Prisma schema, e.g. prisma/schema.prisma (or a folder of
-                           .prisma files), or a file that exports Mongoose models, e.g. src/models.ts
+                           .prisma files), a file that exports Mongoose models, e.g. src/models.ts,
+                           or plain SQL: a .sql file, or a folder of them run in name order, e.g.
+                           supabase/migrations (CREATE TABLE and ALTER TABLE are read; functions,
+                           policies and other statements are skipped)
   --strict                 Fail on warnings too
   --format text|github     github also prints GitHub Actions annotations, so problems show on the pull request
   -h, --help               Show this help
