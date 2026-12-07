@@ -42,6 +42,7 @@ export type DpdpErrorCode =
   | "guardian-verification-failed"
   | "age-status-locked"
   | "not-a-ward"
+  | "adults-only"
   | "reserved-evidence-key";
 
 /** Thrown for mistakes in how the library is called. Messages are for developers, not end users. */

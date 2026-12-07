@@ -32,6 +32,7 @@ Without `from` and `to`, it covers the last 30 days. `report` is plain data too,
 | Access review | `access.review()` for the period | Rule 6(1)(c) |
 | Breaches | Each open breach, or one that began in the period | Section 8(6), Rule 7 |
 | Erasure after inactivity (with `config.inactivity`) | The class, period, warning and what's kept, from the config; people tracked, warnings due, overdue and sent, and erasures scheduled, from the store | Rule 8(1)–(2), Third Schedule |
+| Children (with `config.adultsOnly`) | That the service refuses anyone under 18, and how, from the config; what to review by hand | Section 9, Fourth Schedule item B6 |
 | Children (with `config.children`) | The Part A class, purposes refused for children and those exempt under the Fourth Schedule, from the config; people by age status and verified guardians by method, from the store; what to review by hand | Section 9, Rules 10 to 12 |
 | Configuration audit | `audit()` | |
 

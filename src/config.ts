@@ -96,6 +96,18 @@ export interface ChildrenConfig {
   partA?: ChildClass;
 }
 
+/**
+ * A service that refuses children: you check the age at sign-up and turn away anyone under 18
+ * (Section 2(f)). See `DpdpConfig.adultsOnly`.
+ */
+export interface AdultsOnlyConfig {
+  /**
+   * How you refuse children, in a sentence, as the evidence report shows it, e.g. "Date of birth
+   * asked at sign-up; anyone under 18 can't create an account, and what they entered isn't kept".
+   */
+  note: string;
+}
+
 /** Kind of personal data. Free text is allowed; these are the common ones. */
 export type Category =
   | "contact"
@@ -373,6 +385,14 @@ export interface DpdpConfig<P extends string = string> {
    * `dpdp_subjects`. See `ChildrenConfig`.
    */
   children?: ChildrenConfig;
+  /**
+   * Your service is for adults only: it refuses anyone under 18, and `note` says how. Use it
+   * instead of `children`, which is for services children can use. The audit then stops asking for
+   * `children`, the evidence report says the service refuses children and how, and recording a
+   * child's age status or a guardian's consent throws `adults-only`. dpdp-kit can't tell who is a
+   * child: your sign-up check refuses them.
+   */
+  adultsOnly?: AdultsOnlyConfig;
 }
 
 /** Purpose names of a config, e.g. `"account" | "marketing_sms"`. */

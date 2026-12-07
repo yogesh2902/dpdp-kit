@@ -153,3 +153,13 @@ children: { partA: "A3" }, // an educational institution; or children: {}
 ```
 
 It needs the `dpdp_subjects` table. See [Children](../children/).
+
+## adultsOnly
+
+For a service that refuses anyone under 18, instead of `children`. Say how you refuse them:
+
+```ts
+adultsOnly: { note: "Date of birth asked at sign-up; anyone under 18 can't create an account" },
+```
+
+The audit stops asking for `children` because of a date of birth column, and the evidence report says the service refuses children and how. Recording a child's age status or a guardian's consent throws `adults-only`. See [Adults-only services](../children/#adults-only-services).

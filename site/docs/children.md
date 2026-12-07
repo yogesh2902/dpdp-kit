@@ -15,6 +15,8 @@ Rule 10 says how to check the parent. Rule 11 covers the lawful guardian of an a
 
 dpdp-kit records each person's age status and their guardian, keeps how the guardian was checked, and makes `consent.has()` and the [guards](../guards/) follow Section 9.
 
+Is your service for adults only? See [Adults-only services](#adults-only-services) instead.
+
 ## Turn it on
 
 Add `children` to the config:
@@ -245,16 +247,39 @@ It also lists what code can't check, for a person to review:
 - **Section 9(2):** no processing likely to harm a child's well-being. Review each purpose children can reach, and record the review.
 - **Rule 10:** the check shows the guardian is an identifiable adult, not that they are the parent.
 
+## Adults-only services
+
+Some services refuse children altogether: a dating app, or one that sells alcohol, asks the date of birth at sign-up and turns away anyone under 18. Such a service collects a date of birth, so the audit warns `children-config-missing`, but `children` would be wrong: it turns on guardian consent for children the service never accepts. Declare that you refuse children instead, and say how:
+
+```ts
+export default defineConfig({
+  // …
+  adultsOnly: { note: "Date of birth asked at sign-up; anyone under 18 can't create an account, and what they entered isn't kept" },
+});
+```
+
+With `adultsOnly`:
+
+- The audit doesn't ask for `children`. It fails if `note` is empty (`adults-only-note-missing`), or if `children` is set too (`children-adults-only-conflict`).
+- The [evidence report](../evidence/) says the service refuses anyone under 18, quotes your `note`, and lists what to review by hand.
+- Recording a child or a guardian's consent fails with `adults-only`: `guardians.setAge()` and the other `guardians` methods, and `consent.grant()` with `{ guardian }`. Nothing reads or writes `dpdp_subjects`, so it works on any store.
+
+dpdp-kit can't tell who is a child. Your sign-up check refuses them, and `adultsOnly` records that you do.
+
+Item B6 of the Fourth Schedule covers this check. Under Rule 12, processing to confirm that a person isn't a child is exempt from Section 9(1) and 9(3), restricted to the extent necessary. In dpdp-kit's reading, that lets you ask for and check a date of birth before you know whether the person is a child, without a parent's consent; it doesn't cover keeping what a refused child entered, or using it for anything else. Whether your check is enough, for example whether a self-declared date of birth will do, is for you and your lawyer to decide.
+
 ## What the audit checks
 
 | Code | Level | When |
 |---|---|---|
-| `children-config-missing` | warning | A field has `childSignal`, or looks like a date of birth or an age, and there is no `children` block |
+| `children-config-missing` | warning | A field has `childSignal`, or looks like a date of birth or an age, and there is neither `children` nor `adultsOnly` |
 | `child-tracking-undeclared` | warning | With `children`: a purpose holds behavioural data or an advertising id, and `tracking` isn't set |
 | `child-legitimate-use` | warning | With `children`: a legitimate use that isn't exempt |
 | `child-exemption-note-missing` | warning | `childExempt` without a `note` |
 | `child-exemption-class-mismatch` | error | A Part A item that isn't your `children.partA` |
 | `invalid-child-exemption` | error | An item that isn't in the Fourth Schedule, or an unknown `partA` |
 | `invalid-tracking` | error | `tracking` isn't `false` or one of the three kinds |
+| `adults-only-note-missing` | error | `adultsOnly` without a `note` saying how children are refused |
+| `children-adults-only-conflict` | error | Both `children` and `adultsOnly` are set |
 
 The warnings are new in 0.7, so they don't fail `--strict` until 0.8.

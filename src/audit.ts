@@ -74,7 +74,9 @@ export interface Issue {
     | "child-legitimate-use"
     | "child-exemption-class-mismatch"
     | "invalid-child-exemption"
-    | "invalid-tracking";
+    | "invalid-tracking"
+    | "adults-only-note-missing"
+    | "children-adults-only-conflict";
   /** Where in the config (`data.users.fields.phone`), or in the schema (`schema.users.phone`). */
   path: string;
   message: string;
@@ -370,16 +372,34 @@ const PART_A = ["A1", "A2", "A3", "A4", "A5"];
 /** Section 9, Rules 10 to 12 and the Fourth Schedule. */
 function checkChildren(config: DpdpConfig<string>, issues: Issue[]) {
   const children = config.children as { partA?: unknown } | undefined;
+  const adultsOnly = config.adultsOnly as { note?: unknown } | undefined;
   const fields = Object.entries(config.data ?? {}).flatMap(([key, table]) => Object.entries(table.fields ?? {}).map(([field, def]) => ({ key, field, def })));
 
-  if (!children) {
+  if (adultsOnly !== undefined) {
+    if (children) {
+      issues.push({
+        level: "error",
+        code: "children-adults-only-conflict",
+        path: "adultsOnly",
+        message: "children turns on guardian consent for the children who use your service, and adultsOnly says you refuse them. Keep children if children can use the service, adultsOnly if they can't.",
+      });
+    }
+    if (!adultsOnly || typeof adultsOnly.note !== "string" || !adultsOnly.note.trim()) {
+      issues.push({
+        level: "error",
+        code: "adults-only-note-missing",
+        path: "adultsOnly.note",
+        message: 'Say in a sentence how you refuse anyone under 18, e.g. "Date of birth asked at sign-up; anyone under 18 can\'t create an account". The evidence report shows it.',
+      });
+    }
+  } else if (!children) {
     const signal = fields.find((f) => f.def.childSignal || AGE_MATCHES.has(guessPersonal(f.field)?.matched ?? ""));
     if (signal) {
       issues.push({
         level: "warning",
         code: "children-config-missing",
         path: "children",
-        message: `data.${signal.key}.fields.${signal.field} can tell you a person is under 18. Section 9 requires a parent's verifiable consent before processing a child's data, and bars tracking and targeted advertising directed at children. Add children: {} to the config, and mark purposes that track with tracking.`,
+        message: `data.${signal.key}.fields.${signal.field} can tell you a person is under 18. Section 9 requires a parent's verifiable consent before processing a child's data, and bars tracking and targeted advertising directed at children. Add children: {} to the config, and mark purposes that track with tracking. If your service refuses anyone under 18, say how with adultsOnly: { note } instead.`,
         since: "0.7",
       });
     }
@@ -470,7 +490,12 @@ function checkErase(config: DpdpConfig<string>, issues: Issue[]) {
   }
 }
 
-/** Identifiers whose exposure does the most harm: government ids and bank or card numbers. */
+/**
+ * Identifiers whose exposure does the most harm: government ids and bank or card numbers.
+ * UPI ids (`upi`, `vpa`) are financial data but not here: a UPI id is a payment address people
+ * share so they can be paid, and moving money from it needs the holder's UPI PIN on their own
+ * device. Exposing one is closer to exposing a phone number than a card number.
+ */
 const HIGH_RISK_MATCHES = new Set([
   "aadhaar",
   "aadhar",

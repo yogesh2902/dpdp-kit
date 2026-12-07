@@ -577,7 +577,12 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
   const purposes = config.purposes as Record<string, DpdpConfig["purposes"][string]>;
   const legitimate = Object.keys(purposes).filter((p) => purposes[p]?.basis === "legitimate-use");
 
+  /** Thrown where a child would be recorded, when the config says the service refuses children. */
+  const adultsOnly = (what: string) =>
+    new DpdpError("adults-only", `config.adultsOnly says this service refuses anyone under 18, so ${what}. Refuse the sign-up of a child instead.`);
+
   const subjectStore = (): SubjectStore => {
+    if (config.adultsOnly && !config.children) throw adultsOnly("dpdp-kit records no age status or guardians");
     if (!isSubjectStore(store)) throw new DpdpError("store-unsupported", "Age status and guardians need a store that keeps dpdp_subjects, and config.children");
     if (!config.children) throw new DpdpError("invalid-config", "Set children in the config to record age status and guardians");
     return store;
@@ -635,6 +640,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
     }
     let evidence = meta.evidence !== undefined ? { ...meta.evidence } : undefined;
     if (meta.guardian !== undefined) {
+      if (config.adultsOnly && !config.children) throw adultsOnly("no one consents for a child");
       if (!config.children) throw new DpdpError("invalid-input", "Consent from a guardian needs config.children");
       evidence = { ...evidence, ...(await guardians.evidenceFor(subjectId, meta.guardian)) };
     }

@@ -43,6 +43,18 @@ export const CHILDREN_CHECKLIST = [
   "Rule 10: the check shows the person is an identifiable adult. It doesn't show they are the child's parent; keep how you decide that in your own process.",
 ];
 
+/** A service for adults only (`config.adultsOnly`): how it refuses children, and what to review. */
+export interface AdultsOnlyEvidence {
+  note: string;
+  /** What dpdp-kit can't check, for a person to review. */
+  checklist: string[];
+}
+
+export const ADULTS_ONLY_CHECKLIST = [
+  "Section 9: dpdp-kit doesn't check ages. Test that sign-up refuses everyone under 18 (Section 2(f)), including on every app and platform where people can sign up.",
+  "Fourth Schedule, item B6 (Rule 12): processing to confirm that a person isn't a child is exempt from Section 9(1) and 9(3) only to the extent necessary. Check that what a refused person entered, such as their date of birth, isn't kept or used for anything else.",
+];
+
 /** A part of the report the store couldn't provide, and why. */
 export interface Unavailable {
   unavailable: string;
@@ -89,6 +101,8 @@ export interface EvidenceReport {
   inactivity?: InactivityEvidence;
   /** With `config.children`. */
   children?: ChildrenEvidence;
+  /** With `config.adultsOnly`. */
+  adultsOnly?: AdultsOnlyEvidence;
   /** What needs attention, in plain words. Empty when nothing does. */
   gaps: string[];
 }
@@ -128,6 +142,7 @@ export function staticEvidence(config: DpdpConfig<string>, generatedAt = new Dat
     safeguards: safeguardsReport(config),
     rights: rightsInfo(config),
     ...(config.children ? { children: childrenEvidence(config) } : {}),
+    ...(config.adultsOnly ? { adultsOnly: { note: config.adultsOnly.note, checklist: [...ADULTS_ONLY_CHECKLIST] } } : {}),
     gaps: [],
   };
   report.gaps = gapsOf(report);
@@ -400,6 +415,20 @@ export function formatEvidence(r: EvidenceReport): string {
       ]
         .join("\n")
         .replace(/\n{3,}/g, "\n\n"),
+    );
+  }
+
+  if (r.adultsOnly) {
+    section(
+      "Children (Section 9)",
+      [
+        "Declared adults only: the service refuses anyone under 18 (a child, Section 2(f)). dpdp-kit records no age status for children and no consent from a parent or guardian (Section 9(1)).",
+        "",
+        `How children are refused: ${r.adultsOnly.note || "not recorded"}`,
+        "",
+        "To review:",
+        ...r.adultsOnly.checklist.map((x) => `- ${x}`),
+      ].join("\n"),
     );
   }
 

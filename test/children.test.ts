@@ -553,3 +553,61 @@ describe("children in the audit", () => {
     expect(codes(config).filter((x) => x.includes("child"))).toEqual(["warning:child-legitimate-use:purposes.account"]);
   });
 });
+
+describe("a service for adults only", () => {
+  const codes = (c: Parameters<typeof audit>[0]) => audit(c).map((i) => `${i.level}:${i.code}:${i.path}`);
+  const withDob = {
+    ...adultConfig,
+    data: { ...adultConfig.data, profiles: { table: "profiles", subject: "user_id", fields: { date_of_birth: { category: "identity", purposes: ["account"] } } } },
+  };
+  const note = "Date of birth asked at sign-up; anyone under 18 can't create an account, and what they entered isn't kept";
+  const adultsOnly: typeof adultConfig = { ...adultConfig, data: withDob.data as typeof adultConfig.data, adultsOnly: { note } };
+
+  it("clears the children warning, and asks how children are refused", () => {
+    expect(codes(withDob)).toContain("warning:children-config-missing:children");
+    expect(audit(withDob).find((i) => i.code === "children-config-missing")?.message).toContain("adultsOnly");
+    expect(codes(adultsOnly).filter((c) => c.includes("child") || c.includes("adults"))).toEqual([]);
+    expect(codes({ ...withDob, adultsOnly: { note: " " } })).toContain("error:adults-only-note-missing:adultsOnly.note");
+    expect(codes({ ...withDob, adultsOnly: {} as never })).toContain("error:adults-only-note-missing:adultsOnly.note");
+  });
+
+  it("can't be set with children", () => {
+    expect(codes({ ...adultsOnly, children: {} })).toContain("error:children-adults-only-conflict:adultsOnly");
+    expect(() => createDpdp({ config: { ...adultsOnly, children: {} }, store: memoryStore() })).toThrow(expect.objectContaining({ code: "invalid-config" }));
+  });
+
+  it("refuses to record a child or a guardian's consent, and reads no dpdp_subjects", async () => {
+    const store = memoryStore();
+    const get = vi.spyOn(store, "getSubject");
+    const put = vi.spyOn(store, "putSubject");
+    const dpdp = createDpdp({ config: adultsOnly, store });
+    await dpdp.consent.grant("u1", ["marketing_sms"]);
+    expect(await dpdp.consent.has("u1", "marketing_sms")).toBe(true);
+    await expect(dpdp.consent.grant("kid", ["marketing_sms"], { guardian: "mum" })).rejects.toMatchObject({ code: "adults-only", message: expect.stringContaining("refuses anyone under 18") });
+    await expect(dpdp.guardians.setAge("kid", { status: "child", adultOn: "2031-04-05", basis: "date-of-birth" })).rejects.toMatchObject({ code: "adults-only" });
+    await expect(dpdp.guardians.link("kid", "mum", { kind: "parent" })).rejects.toMatchObject({ code: "adults-only" });
+    expect(await store.events("kid")).toEqual([]);
+    expect(get).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("works on a store without dpdp_subjects", async () => {
+    const { lastEvent, insert, events } = memoryStore();
+    const dpdp = createDpdp({ config: adultsOnly, store: { lastEvent, insert, events } });
+    await dpdp.consent.grant("u1", ["marketing_sms"]);
+    await expect(dpdp.guardians.setAge("kid", { status: "child", basis: "date-of-birth" })).rejects.toMatchObject({ code: "adults-only" });
+  });
+
+  it("says in the evidence report that the service refuses children, and how", async () => {
+    const dpdp = createDpdp({ config: adultsOnly, store: memoryStore() });
+    const report = await dpdp.evidence();
+    expect(report.children).toBeUndefined();
+    expect(report.adultsOnly).toEqual({ note, checklist: [expect.stringContaining("doesn't check ages"), expect.stringContaining("item B6")] });
+    const text = formatEvidence(report);
+    expect(text).toContain("## Children (Section 9)");
+    expect(text).toContain("refuses anyone under 18 (a child, Section 2(f))");
+    expect(text).toContain(`How children are refused: ${note}`);
+    expect(text).toContain("only to the extent necessary");
+    expect(text).not.toContain("Rules 10 to 12");
+  });
+});
