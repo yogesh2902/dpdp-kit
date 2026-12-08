@@ -12,9 +12,9 @@ npx dpdp-kit init                                  # finds the schema itself
 npx dpdp-kit init --schema prisma/schema.prisma    # or say where it is
 ```
 
-Without `--schema` it looks, in order, for `prisma/schema.prisma` or a `prisma/schema/` folder, the `schema` in `drizzle.config.*` (one file or folder; with several, pass `--schema`), `src/db/schema.ts`, `src/models.ts`, and Supabase's `supabase/schemas/`, `supabase/migrations/`, or `.sql` files in `supabase/` itself.
+Without `--schema` it looks, in order, for `prisma/schema.prisma` or a `prisma/schema/` folder, the `schema` in `drizzle.config.*` (one file or folder; with several, pass `--schema`), `src/db/schema.ts`, `src/models.ts`, and, in releases after 0.7.0, Supabase's `supabase/schemas/`, `supabase/migrations/`, or `.sql` files in `supabase/` itself.
 
-A table's own `id` is whose row it is for tables named for people (`users`, `customers`). A table that links to another people table uses the link instead: `project_members.user_id`, or `customers.user_id` when there's a `users` table. A foreign key to a people table outside the schema counts too, so a Supabase `profiles` table whose `id` references `auth.users` uses `id`.
+A table's own `id` is whose row it is for tables named for people (`users`, `customers`). A table that links to another people table uses the link instead: `project_members.user_id`, or `customers.user_id` when there's a `users` table. In releases after 0.7.0, a foreign key to a people table outside the schema counts too, so a Supabase `profiles` table whose `id` references `auth.users` uses `id`.
 
 The draft maps every column whose name looks personal, the same way the [drift check](#catch-schema-drift) recognises them:
 
@@ -57,7 +57,7 @@ A data map is only useful while it matches the database. Point the audit at your
 npx dpdp-kit audit --schema src/db/schema.ts       # or a folder of Drizzle schema files
 npx dpdp-kit audit --schema prisma/schema.prisma   # or a folder of .prisma files
 npx dpdp-kit audit --schema src/models.ts          # a file that exports Mongoose models
-npx dpdp-kit audit --schema supabase/migrations    # plain SQL: a .sql file, or a folder of them
+npx dpdp-kit audit --schema supabase/migrations    # plain SQL: a .sql file, or a folder of them (after 0.7.0)
 ```
 
 ```
@@ -92,13 +92,15 @@ A nested Mongoose field is named by its full path, such as `"leads.profile.phone
 
 ### Plain SQL and Supabase
 
+> In releases after 0.7.0. On 0.7.0, `--schema` doesn't read `.sql` files.
+
 With no ORM schema, point `--schema` at the SQL instead: one `.sql` file, such as a `pg_dump --schema-only` or `supabase db dump`, or a folder of them, such as `supabase/migrations`. A folder's files are read in name order, the order migration tools run them in. A folder with `.sql` files in it is read as SQL even if it holds code too, so `--schema supabase` never runs your Edge Functions; files under `supabase/functions/` are never imported at all. To read Drizzle tables or Mongoose models from a folder that also holds SQL migrations, point `--schema` at the schema file itself.
 
 It reads `CREATE TABLE` (with `IF NOT EXISTS`, `NOT NULL`, `DEFAULT`, `PRIMARY KEY`, `UNIQUE`, `REFERENCES … ON DELETE`, and table constraints) and the `ALTER TABLE` changes after it: `ADD COLUMN [IF NOT EXISTS]`, `DROP COLUMN`, `RENAME`, `ALTER COLUMN … SET` or `DROP NOT NULL` and `TYPE`, `ADD` and `DROP CONSTRAINT`, and `DROP TABLE`. Everything else is skipped: functions, triggers, policies, `do $$ … $$` blocks, grants, comments and inserts. The SQL is parsed, never run.
 
 Tables in `public` are named without the schema (`profiles`, or `public.profiles` in the data map); tables in other schemas keep it (`billing.invoices`), and so must the data map. Supabase creates `auth.users` and `storage.objects` itself, so they're never in your SQL: a data map table in a schema your SQL doesn't define is left unchecked, while one in `public`, or in a schema your SQL creates, must exist. Account deletion still counts it, so a held table that references `auth.users` with `ON DELETE CASCADE` is caught. A foreign key to a table the SQL doesn't create keeps its name (`auth.users`). Bare names are lowercased, as Postgres does; quoted names keep their case. SQLite and MySQL table definitions are read too.
 
-From code, `checkSchema(config, drizzleSchema(schema))` returns the same issues. `drizzleSchema` comes from `dpdp-kit/drizzle`, `prismaSchema(text)` from `dpdp-kit/prisma`, `mongooseSchema(models)` from `dpdp-kit/mongodb`, and `sqlSchema(text)` from `dpdp-kit`. Mongoose models are tables named after their collections, with the model name as a key; nested fields are paths like `profile.phone`, and `id` means `_id`.
+From code, `checkSchema(config, drizzleSchema(schema))` returns the same issues. `drizzleSchema` comes from `dpdp-kit/drizzle`, `prismaSchema(text)` from `dpdp-kit/prisma`, `mongooseSchema(models)` from `dpdp-kit/mongodb`, and, after 0.7.0, `sqlSchema(text)` from `dpdp-kit`. Mongoose models are tables named after their collections, with the model name as a key; nested fields are paths like `profile.phone`, and `id` means `_id`.
 
 With Prisma, the data map can use model and field names or the database's: `table: "User"` and `table: "users"` both work for a model with `@@map("users")`, and so do `phoneNumber` and `phone_number` for a field with `@map("phone_number")`. The same goes for `notPersonal`.
 
@@ -123,7 +125,7 @@ jobs:
       - run: npm ci                       # so your config can import dpdp-kit
       - uses: yogesh2902/dpdp-kit@v0
         with:
-          schema: src/db/schema.ts        # optional: Drizzle, prisma/schema.prisma, Mongoose models or SQL (supabase/migrations)
+          schema: src/db/schema.ts        # optional: Drizzle, prisma/schema.prisma, Mongoose models, or SQL after 0.7.0 (supabase/migrations)
           # config: dpdp.config.ts        # default: found automatically
           # strict: true                  # fail on warnings too
           # working-directory: apps/api   # for monorepos

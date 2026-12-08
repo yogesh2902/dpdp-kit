@@ -15,7 +15,7 @@ Rule 10 says how to check the parent. Rule 11 covers the lawful guardian of an a
 
 dpdp-kit records each person's age status and their guardian, keeps how the guardian was checked, and makes `consent.has()` and the [guards](../guards/) follow Section 9.
 
-Is your service for adults only? See [Adults-only services](#adults-only-services) instead.
+Is your service for adults only? See [Adults-only services](#adults-only-services) instead (in releases after 0.7.0).
 
 ## Turn it on
 
@@ -249,6 +249,8 @@ It also lists what code can't check, for a person to review:
 
 ## Adults-only services
 
+> In releases after 0.7.0. 0.7.0 doesn't have `adultsOnly`: `defineConfig` rejects it as a type error, a JavaScript config is run without it, and the audit still warns `children-config-missing`.
+
 Some services refuse children altogether: a dating app, or one that sells alcohol, asks the date of birth at sign-up and turns away anyone under 18. Such a service collects a date of birth, so the audit warns `children-config-missing`, but `children` would be wrong: it turns on guardian consent for children the service never accepts. Declare that you refuse children instead, and say how:
 
 ```ts
@@ -272,14 +274,14 @@ Item B6 of the Fourth Schedule covers this check. Under Rule 12, processing to c
 
 | Code | Level | When |
 |---|---|---|
-| `children-config-missing` | warning | A field has `childSignal`, or looks like a date of birth or an age, and there is neither `children` nor `adultsOnly` |
+| `children-config-missing` | warning | A field has `childSignal`, or looks like a date of birth or an age, and there is neither `children` nor `adultsOnly` (after 0.7.0) |
 | `child-tracking-undeclared` | warning | With `children`: a purpose holds behavioural data or an advertising id, and `tracking` isn't set |
 | `child-legitimate-use` | warning | With `children`: a legitimate use that isn't exempt |
 | `child-exemption-note-missing` | warning | `childExempt` without a `note` |
 | `child-exemption-class-mismatch` | error | A Part A item that isn't your `children.partA` |
 | `invalid-child-exemption` | error | An item that isn't in the Fourth Schedule, or an unknown `partA` |
 | `invalid-tracking` | error | `tracking` isn't `false` or one of the three kinds |
-| `adults-only-note-missing` | error | `adultsOnly` without a `note` saying how children are refused |
-| `children-adults-only-conflict` | error | Both `children` and `adultsOnly` are set |
+| `adults-only-note-missing` (after 0.7.0) | error | `adultsOnly` without a `note` saying how children are refused |
+| `children-adults-only-conflict` (after 0.7.0) | error | Both `children` and `adultsOnly` are set |
 
 The warnings are new in 0.7, so they don't fail `--strict` until 0.8.

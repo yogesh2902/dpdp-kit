@@ -156,7 +156,7 @@ It needs the `dpdp_subjects` table. See [Children](../children/).
 
 ## adultsOnly
 
-For a service that refuses anyone under 18, instead of `children`. Say how you refuse them:
+In releases after 0.7.0, which doesn't have it. For a service that refuses anyone under 18, instead of `children`. Say how you refuse them:
 
 ```ts
 adultsOnly: { note: "Date of birth asked at sign-up; anyone under 18 can't create an account" },
