@@ -512,7 +512,7 @@ const due = await dpdp.inactivity.pending(100);       // [{ subjectId, eraseOn, 
 await dpdp.inactivity.markWarned(sentIds, { channel: "email" });
 ```
 
-`dpdp.daily()` schedules erasure when the three years are up, or 48 hours after the recorded warning if that's later, and never without a recorded warning. The fields of the `keep` purposes, such as account access, stay. A login after the warning stops it. The period starts on 13 May 2027 at the earliest: that is dpdp-kit's reading of "commencement" in the Third Schedule. In releases after 0.7.0, set `countFrom: "2025-11-13"` if your lawyer reads it as the day the Rules were published.
+`dpdp.daily()` schedules erasure when the three years are up, or 48 hours after the recorded warning if that's later, and never without a recorded warning. The fields of the `keep` purposes, such as account access, stay. A login after the warning stops it. The period starts on 13 May 2027 at the earliest: that is dpdp-kit's reading of "commencement" in the Third Schedule. From 0.8, set `countFrom: "2025-11-13"` if your lawyer reads it as the day the Rules were published.
 
 ## Storage
 

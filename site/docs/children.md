@@ -74,7 +74,7 @@ await dpdp.guardians.setAge(userId, { status: "adult", basis: "document", overri
 
 Moving someone the other way, to child, never needs an override.
 
-People with no age status recorded are treated as adults. This is dpdp-kit's design default, not a legal position: for a product children are likely to use, it's a real risk. Ask the age where you sign people up. In releases after 0.7.0, the [evidence report](../evidence/) lists anyone with no age status recorded under "What needs attention".
+People with no age status recorded are treated as adults. This is dpdp-kit's design default, not a legal position: for a product children are likely to use, it's a real risk. Ask the age where you sign people up. From 0.8, the [evidence report](../evidence/) lists anyone with no age status recorded under "What needs attention".
 
 ## Link and check the guardian
 
@@ -249,7 +249,7 @@ It also lists what code can't check, for a person to review:
 
 ## Adults-only services
 
-Some services refuse children altogether: a dating app, or one that sells alcohol, asks the date of birth at sign-up and turns away anyone under 18. Such a service collects a date of birth, so the audit warns `children-config-missing`, but `children` would be wrong: it turns on guardian consent for children the service never accepts. Declare that you refuse children instead, and say how:
+New in 0.8. Some services refuse children altogether: a dating app, or one that sells alcohol, asks the date of birth at sign-up and turns away anyone under 18. Such a service collects a date of birth, so the audit warns `children-config-missing`, but `children` would be wrong: it turns on guardian consent for children the service never accepts. Declare that you refuse children instead, and say how:
 
 ```ts
 export default defineConfig({
@@ -282,4 +282,4 @@ Item B6 of the Fourth Schedule covers this check. Under Rule 12, processing to c
 | `adults-only-note-missing` | error | `adultsOnly` without a `note` saying how children are refused |
 | `children-adults-only-conflict` | error | Both `children` and `adultsOnly` are set |
 
-The warnings are new in 0.7, so they don't fail `--strict` until 0.8.
+The warnings were new in 0.7. From 0.8 they fail `--strict` like any other warning.

@@ -13,7 +13,7 @@ Rule 8(1) of the DPDP Rules and the Third Schedule make large platforms erase th
 
 The period is **three years** from when the person last approached you for the purpose or exercised their rights, or from 13 May 2027, whichever is later. So the first erasures fall due on 13 May 2030.
 
-> **Our reading.** The Third Schedule counts from "the commencement of the Digital Personal Data Protection Rules, 2025". dpdp-kit reads that as 13 May 2027, when Rule 8 comes into force. It could also mean 13 November 2025, when the Rules were published, which would put the first erasures in November 2028. This is an interpretation, not settled law: check it with your lawyer. If they read it the other way, set `countFrom: "2025-11-13"` (below; needs a release after 0.7.0, which ignores it).
+> **Our reading.** The Third Schedule counts from "the commencement of the Digital Personal Data Protection Rules, 2025". dpdp-kit reads that as 13 May 2027, when Rule 8 comes into force. It could also mean 13 November 2025, when the Rules were published, which would put the first erasures in November 2028. This is an interpretation, not settled law: check it with your lawyer. If they read it the other way, set `countFrom: "2025-11-13"` (below; new in 0.8, and 0.7 ignores it).
 
 You may keep what the person needs to access their account, and any virtual token you issued that they can use for money, goods or services (a wallet balance, a gift card). Data another law makes you keep stays too.
 
@@ -31,12 +31,12 @@ export default defineConfig({
     keep: ["account", "wallet"], // purposes whose data stays: account access and virtual tokens
     // after: "3y",              // default and maximum
     // warnBefore: "7d",         // default; at least "48h"
-    // countFrom: "2027-05-13",  // after 0.7.0. Default; "2025-11-13" for the other reading of "commencement"
+    // countFrom: "2027-05-13",  // 0.8 and later. Default; "2025-11-13" for the other reading of "commencement"
   },
 });
 ```
 
-The audit fails when `countFrom` (after 0.7.0) isn't a day from 13 November 2025 to 13 May 2027, `after` is longer than three years, `warnBefore` is shorter than 48 hours, or `keep` names a purpose you haven't declared. It warns when `keep` is empty, because then a person who comes back can't sign in.
+The audit fails when `countFrom` (0.8 and later) isn't a day from 13 November 2025 to 13 May 2027, `after` is longer than three years, `warnBefore` is shorter than 48 hours, or `keep` names a purpose you haven't declared. It warns when `keep` is empty, because then a person who comes back can't sign in.
 
 People's activity is kept in the `dpdp_subjects` table. `DPDP_DDL` creates it. **Upgrading from 0.6?** Run `MIGRATE_0_6_DDL` once before you set `inactivity` (see [Storage](../storage/)); it's safe to run twice. Without `inactivity`, dpdp-kit never reads or writes the table.
 
