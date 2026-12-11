@@ -47,6 +47,7 @@ import {
   TASK_COLUMNS,
   taskFromRow,
   taskValues,
+  tableIdent,
 } from "./sql-rows.js";
 import { type StatsStore, statsFromRows, taskCountsFromRows } from "./stats.js";
 import type { DpdpStore } from "./store.js";
@@ -421,7 +422,8 @@ export function sqliteData(db: SqliteDatabase, options: { schema?: Schema } = {}
     if (!tables.has(table.name)) tables.set(table.name, entry);
     if (table.key && !tables.has(table.key)) tables.set(table.key, entry);
   }
-  const from = (table: string) => ident(tables.get(table)?.name ?? table);
+  // `auth.users` is table users in schema auth, not one table named "auth.users".
+  const from = (table: string) => tableIdent(tables.get(table)?.name ?? table, '"');
   const col = (table: string, name: string) => ident(tables.get(table)?.columns.get(name) ?? name);
   const where = (table: string, subjectColumn: string) => `${col(table, subjectColumn)} = $1`;
 

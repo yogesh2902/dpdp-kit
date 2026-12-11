@@ -15,6 +15,10 @@ To be folded into 0.8.0 at release.
 
 - **The drift check and `init` no longer flag link columns or boolean columns by name alone**, where the schema gives types and foreign keys (SQL, Drizzle, Prisma). A foreign key to another table's row (`reports.photo_id` → `spot_photos`) isn't flagged by the word in its name; a link to a people table still is. A boolean column isn't flagged as contact or identity data (`whatsapp_consent`); other categories still are. `birth_date date` and `phone text` are flagged as before.
 
+### Fixed
+
+- **A data map table with a schema, such as `table: "auth.users"` or `"billing.invoices"`, works at runtime.** `postgresData`, `prismaData`, `drizzleData`, `mysqlData` and `sqliteData` quoted the whole name as one identifier (`"auth.users"`), so the database looked for a table named that and failed with "relation does not exist", breaking access summaries, corrections, erasure and account deletion for that table. Each part is now quoted on its own: `"auth"."users"`, `` `shop`.`orders` ``. A name already quoted the same way still works, and a table whose name has a dot in it is written quoted: `'"my.table"'`.
+
 ## Unreleased (0.8.0)
 
 ### Added

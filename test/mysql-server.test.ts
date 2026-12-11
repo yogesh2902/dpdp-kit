@@ -93,4 +93,17 @@ describe.skipIf(!URL_)("dpdp-kit on a real MySQL server (IST)", () => {
     expect(await data.deleteRows("addresses", "personId", "p1")).toBe(2);
     expect(await data.read("people", "id", "p2", ["email"])).toEqual([{ email: "b@example.in" }]);
   });
+
+  it("reads and deletes rows of a table in another database (shop.orders)", async () => {
+    const shop = `dpdp_shop_${process.pid}`;
+    const app = await database(`dpdp_app_${process.pid}`);
+    await database(shop);
+    await app.query(`CREATE TABLE ${shop}.orders (id int PRIMARY KEY, user_id varchar(64), address varchar(255));
+      INSERT INTO ${shop}.orders VALUES (1, 'u1', '12 MG Road'), (2, 'u2', '3 Park Street');`);
+    const data = mysqlData(app);
+    expect(await data.read(`${shop}.orders`, "user_id", "u1", ["address"])).toEqual([{ address: "12 MG Road" }]);
+    expect(await data.deleteRows(`${shop}.orders`, "user_id", "u1")).toBe(1);
+    const [rows] = await app.query(`SELECT id FROM ${shop}.orders`);
+    expect(rows).toEqual([{ id: 2 }]);
+  });
 });

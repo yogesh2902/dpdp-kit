@@ -11,6 +11,7 @@ import type { NoticeLanguage } from "./languages.js";
 import type { NoticeKind, NoticeStore, PrivacyNotice } from "./notice.js";
 import { ACTIONS_SQL, NOW_SQL, PERIOD_SQL, type StatsStore, statsFromRows, TASKS_SQL, taskCountsFromRows, TOTALS_SQL } from "./stats.js";
 import type { Schema, SchemaReference, SchemaTable } from "./schema-check.js";
+import { nameParts } from "./sql-rows.js";
 import { postgresStore } from "./postgres.js";
 import type { ConsentEvent, DpdpStore } from "./store.js";
 import type { AgeStatus, SubjectStore } from "./subjects.js";
@@ -701,6 +702,8 @@ export function drizzleData(db: AnyPgDatabase, options: { schema?: Record<string
     for (const c of table.columns) if (/\[\]$/.test(c.sqlType ?? "")) arrayColumns.add(`${table.name}\u0000${c.key ?? c.name}`);
   }
   const col = (table: string, name: string) => sql.identifier(columnsByTable.get(table)?.get(name) ?? name);
+  // `auth.users` is table users in schema auth, not one table named "auth.users".
+  const from = (table: string) => sql.join(nameParts(table, '"').map((part) => sql.identifier(part)), sql`.`);
   const where = (table: string, subjectColumn: string, subjectId: string) =>
     sql`${col(table, subjectColumn)} = ${subjectId}`;
 
@@ -712,7 +715,7 @@ export function drizzleData(db: AnyPgDatabase, options: { schema?: Record<string
         sql`, `,
       );
       const result = await db.execute(
-        sql`SELECT ${select} FROM ${sql.identifier(table)} WHERE ${where(table, subjectColumn, subjectId)}`,
+        sql`SELECT ${select} FROM ${from(table)} WHERE ${where(table, subjectColumn, subjectId)}`,
       );
       return rowsOf(result);
     },
@@ -723,7 +726,7 @@ export function drizzleData(db: AnyPgDatabase, options: { schema?: Record<string
         sql`, `,
       );
       const result = await db.execute(
-        sql`UPDATE ${sql.identifier(table)} SET ${set} WHERE ${where(table, subjectColumn, subjectId)} RETURNING 1`,
+        sql`UPDATE ${from(table)} SET ${set} WHERE ${where(table, subjectColumn, subjectId)} RETURNING 1`,
       );
       return rowsOf(result).length;
     },
@@ -740,13 +743,13 @@ export function drizzleData(db: AnyPgDatabase, options: { schema?: Record<string
       );
       const narrow = Object.entries(only).map(([c, v]) => sql` AND ${col(table, c)} = ${v}`);
       const result = await db.execute(
-        sql`UPDATE ${sql.identifier(table)} SET ${set} WHERE ${where(table, subjectColumn, subjectId)}${sql.join(narrow, sql``)} RETURNING 1`,
+        sql`UPDATE ${from(table)} SET ${set} WHERE ${where(table, subjectColumn, subjectId)}${sql.join(narrow, sql``)} RETURNING 1`,
       );
       return rowsOf(result).length;
     },
     async deleteRows(table, subjectColumn, subjectId) {
       const result = await db.execute(
-        sql`DELETE FROM ${sql.identifier(table)} WHERE ${where(table, subjectColumn, subjectId)} RETURNING 1`,
+        sql`DELETE FROM ${from(table)} WHERE ${where(table, subjectColumn, subjectId)} RETURNING 1`,
       );
       return rowsOf(result).length;
     },

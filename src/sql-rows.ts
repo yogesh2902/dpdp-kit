@@ -225,3 +225,37 @@ export const ACCESS_WHERE = `($1 IS NULL OR subject_id = $1) AND ($2 IS NULL OR 
 /** BigInt values as numbers, or text when too big, so rows serialise to JSON. */
 export const plainRow = (row: Row) =>
   Object.fromEntries(Object.entries(row).map(([k, v]) => [k, typeof v === "bigint" ? (Number.isSafeInteger(Number(v)) ? Number(v) : v.toString()) : v]));
+
+/**
+ * A table name's parts: `auth.users` → `["auth", "users"]`. A part in `quote` characters keeps any
+ * dots in it, so `"my.table"` is one name, and `"auth"."users"` is the same as `auth.users`.
+ */
+export function nameParts(name: string, quote: '"' | "`"): string[] {
+  const parts: string[] = [];
+  let i = 0;
+  for (;;) {
+    let part = "";
+    if (name[i] === quote) {
+      for (i++; i < name.length; i++) {
+        if (name[i] === quote && name[i + 1] === quote) part += name[++i];
+        else if (name[i] === quote) {
+          i++;
+          break;
+        } else part += name[i];
+      }
+    } else {
+      const dot = name.indexOf(".", i);
+      part = name.slice(i, dot < 0 ? name.length : dot);
+      i = dot < 0 ? name.length : dot;
+    }
+    parts.push(part);
+    if (name[i] !== ".") return parts;
+    i++;
+  }
+}
+
+/** A table name as SQL, each part quoted: `auth.users` → `"auth"."users"`, or `` `shop`.`orders` `` in MySQL. */
+export const tableIdent = (name: string, quote: '"' | "`") =>
+  nameParts(name, quote)
+    .map((part) => `${quote}${part.replaceAll(quote, quote + quote)}${quote}`)
+    .join(".");

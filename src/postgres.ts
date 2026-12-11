@@ -38,6 +38,7 @@ import {
   TASK_COLUMNS,
   taskFromRow,
   taskValues,
+  tableIdent,
 } from "./sql-rows.js";
 import type { DpdpStore } from "./store.js";
 import { ageBases, byMethod, type SubjectStore } from "./subjects.js";
@@ -440,7 +441,8 @@ export function postgresData(query: SqlQuery, options: { schema?: Schema } = {})
     if (!tables.has(table.name)) tables.set(table.name, entry);
     if (table.key && !tables.has(table.key)) tables.set(table.key, entry);
   }
-  const from = (table: string) => ident(tables.get(table)?.name ?? table);
+  // `auth.users` is table users in schema auth, not one table named "auth.users".
+  const from = (table: string) => tableIdent(tables.get(table)?.name ?? table, '"');
   const column = (table: string, name: string) => tables.get(table)?.columns.get(name);
   const col = (table: string, name: string) => ident(column(table, name)?.name ?? name);
   /** `$n`, cast to the column's type when the schema gives it. */

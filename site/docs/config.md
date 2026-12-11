@@ -71,7 +71,7 @@ Each purpose you hold personal data for.
 
 Your tables, keyed by a name you choose.
 
-- **`table`**: the database table name.
+- **`table`**: the database table name. A table in another schema keeps it, `auth.users` or `billing.invoices`, and the built-in data access quotes each part: `"auth"."users"`. For a table whose name itself has a dot in it, quote it: `'"my.table"'`.
 - **`subject`**: the column that identifies the person (the Data Principal), such as `id` or `user_id`.
 - **`fields`**: each personal column, with a `category` (`contact`, `identity`, `behavioural`…) and the `purposes` it's held for. Add `label` ("Mobile number") for how the [notice](../notices/) names it, and `childSignal: true` when it can tell you a person is under 18, such as a date of birth.
 - **`legalHold`**: another law makes you keep these rows, for example tax or KYC records. Section 8(7) requires erasure "unless retention is necessary for compliance with any law". Held rows wait `keep`, then are anonymised or deleted, as `then` says.

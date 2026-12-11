@@ -6,7 +6,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DPDP_DDL, drizzleData, drizzleStore } from "../src/drizzle.js";
 import { buildNotice, createDpdp, defineConfig } from "../src/index.js";
-import { postgresStore } from "../src/postgres.js";
+import { postgresData, postgresStore } from "../src/postgres.js";
 
 const url = process.env.DPDP_PG_URL;
 const DAY = 24 * 60 * 60 * 1000;
@@ -119,6 +119,23 @@ describe.skipIf(!url)("on a real Postgres server (node-postgres)", () => {
     const report = await dpdp.daily();
     expect(report.errors).toEqual([]);
     expect(report.skipped).toEqual([]);
+  });
+
+  it("reads, erases, corrects and deletes rows of a table in another schema (auth.users)", async () => {
+    await pool.query("CREATE SCHEMA IF NOT EXISTS auth");
+    await pool.query("DROP TABLE IF EXISTS auth.users");
+    await pool.query("CREATE TABLE auth.users (id text PRIMARY KEY, email text, phone text)");
+    for (const data of [postgresData(async (text, params) => (await pool.query(text, [...params])).rows), drizzleData(db)]) {
+      await pool.query("DELETE FROM auth.users");
+      await pool.query("INSERT INTO auth.users VALUES ('u1', 'u1@example.com', '+919800000001'), ('u2', 'u2@example.com', NULL)");
+      expect(await data.read("auth.users", "id", "u1", ["email", "phone"])).toEqual([{ email: "u1@example.com", phone: "+919800000001" }]);
+      expect(await data.eraseFields("auth.users", "id", "u1", ["phone"])).toBe(1);
+      expect(await data.updateFields!("auth.users", "id", "u1", { email: "new@example.com" })).toBe(1);
+      expect(await data.read("auth.users", "id", "u1", ["email", "phone"])).toEqual([{ email: "new@example.com", phone: null }]);
+      expect(await data.deleteRows("auth.users", "id", "u1")).toBe(1);
+      expect((await pool.query("SELECT id FROM auth.users")).rows).toEqual([{ id: "u2" }]);
+    }
+    await pool.query("DROP TABLE auth.users");
   });
 
   it("keeps notice snapshots exactly, on a server set to Asia/Kolkata", async () => {
