@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+To be folded into 0.8.0 at release.
+
+### Added
+
+- **`init` follows foreign keys to find whose rows they are.** A table whose primary key references a people table's (`profiles.id` → `auth.users`, then `private_profiles.id` → `profiles.id`) is a people table too, and any column whose foreign key points at one marks whose rows they are, whatever its name: `spots.created_by`, `spot_fixes.sent_by`. With several such columns, one named for a person (`user_id`, `person`) wins, then the primary key, and a TODO says to check it (`reports.user_id` and `reporter_id`).
+- **`init` on a schema that references Supabase's `auth.users`** adds a commented example mapping its sign-in `email` and `phone`, which the audit can't see because your SQL doesn't create that table.
+- **psql `\i` and `\ir` include lines are followed** when reading SQL (`\ir` relative to the including file). Each file is read once: in a folder, a file another one includes is read where it's included, not again in name order, and include cycles stop at the first repeat. A missing included file is reported and skipped. Other meta-commands (`\set`, `\echo`) are skipped.
+- `SchemaColumn.primaryKey` and `SchemaReference.targetColumns`, from `sqlSchema()`, `drizzleSchema()` and `prismaSchema()`.
+
+### Changed
+
+- **The drift check and `init` no longer flag link columns or boolean columns by name alone**, where the schema gives types and foreign keys (SQL, Drizzle, Prisma). A foreign key to another table's row (`reports.photo_id` → `spot_photos`) isn't flagged by the word in its name; a link to a people table still is. A boolean column isn't flagged as contact or identity data (`whatsapp_consent`); other categories still are. `birth_date date` and `phone text` are flagged as before.
+
+## Unreleased (0.8.0)
+
 ### Added
 
 - **`inactivity.countFrom`**: the earliest day the inactivity period counts from. Default `"2027-05-13"`, when Rule 8 comes into force; set `"2025-11-13"` if your lawyer reads the Third Schedule's "commencement" as the day the Rules were published. The audit errors (`invalid-inactivity-start`) on anything that isn't a day between the two. `RULES_PUBLISHED` is exported next to `RULES_COMMENCE`.

@@ -1,19 +1,15 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
-import { guessPersonal, type PersonalGuess, tokenize } from "./personal.js";
+import { ID_COLUMNS, isPeopleTable, PEOPLE_WORDS, peopleTables, personLinks, tableIndex, tableNames as names } from "./people.js";
+import { type PersonalGuess, tokenize } from "./personal.js";
 import { CONFIG_FILES, type CommandSpec, findConfig, loadSchema, parseArgs } from "./run-audit.js";
-import { eraseConflict, OWN_TABLE_PREFIX, type Schema, type SchemaColumn, type SchemaTable, strongest } from "./schema-check.js";
-
-/** Tables that hold people themselves: their own id is the subject column. */
-const PEOPLE_TABLES = new Set(["user", "customer", "member", "person", "people", "client", "subscriber", "patient", "student", "employee"]);
+import { eraseConflict, guessColumn, OWN_TABLE_PREFIX, type Schema, type SchemaColumn, type SchemaTable } from "./schema-check.js";
 
 /** `user_id`, `customerId`, `owner_user_id`, `student_id`: a column that says whose row it is. (`client_id` is too often an OAuth client.) */
-const SUBJECT_WORDS = new Set([...[...PEOPLE_TABLES].filter((w) => w !== "client"), "owner"]);
+const SUBJECT_WORDS = new Set([...[...PEOPLE_WORDS].filter((w) => w !== "client"), "owner"]);
 
 /** Names a guess matches that can tell you the person is under 18. */
 const CHILD_SIGNALS = new Set(["date of birth", "birth date", "birthdate", "birthday", "dob", "age"]);
-
-const ID_COLUMNS = new Set(["id", "_id"]);
 
 /**
  * What a field becomes when it's erased, when NULL won't do: `"redact"`, a per-person placeholder
@@ -34,6 +30,8 @@ export interface InitField {
 export interface InitTable {
   table: SchemaTable;
   subject?: SchemaColumn;
+  /** Why someone should check `subject`: other columns point at a person too. */
+  subjectTodo?: string;
   fields: InitField[];
 }
 
@@ -42,58 +40,75 @@ export interface InitPlan {
   tables: InitTable[];
   /** `notPersonal` entries, for columns in tables with no subject column. */
   notPersonal: string[];
+  /** The schema links to Supabase's `auth.users`, which holds sign-in emails and phone numbers. */
+  authUsers?: boolean;
 }
 
 const singular = (word: string) => (word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word);
-const names = (c: { name: string; key?: string }) => (c.key ? [c.name, c.key] : [c.name]);
-
-function isPeopleTable(table: SchemaTable): boolean {
-  return names(table).some((n) => {
-    const tokens = tokenize(n);
-    return tokens.length > 0 && PEOPLE_TABLES.has(singular(tokens[tokens.length - 1]!));
-  });
-}
 
 /** The singular people word a table is named for: `users` and `org_users` → `user`. */
 function peopleWord(table: SchemaTable): string | undefined {
   for (const n of names(table)) {
     const tokens = tokenize(n);
     const last = tokens.length > 0 ? singular(tokens[tokens.length - 1]!) : undefined;
-    if (last && PEOPLE_TABLES.has(last)) return last;
+    if (last && PEOPLE_WORDS.has(last)) return last;
   }
   return undefined;
 }
 
+/** `user_id`, `person`, `owner_user_id`: a column named for whose row it is. */
+const personNamed = (column: SchemaColumn) => names(column).some((n) => tokenize(n).some((t) => SUBJECT_WORDS.has(singular(t))));
+
+interface Subject {
+  column?: SchemaColumn;
+  todo?: string;
+}
+
 /**
- * The column that says whose row it is. A people table's own id, unless the table links to another
- * people table: `project_members.user_id`, `customers.user_id` (when there's a `users` table), or a
- * foreign key to one. Then the person is the one in that other table, and erasure looks them up by
- * the link. A link to a people table outside the schema (`auth.users`) counts too.
+ * The column that says whose row it is:
+ * - a foreign key to a people table: `users`, a people table the schema doesn't define (Supabase's
+ *   `auth.users`), or a table whose primary key references one of those (`profiles.id` →
+ *   `auth.users`). With several, one named for a person (`user_id`, `person`) wins, then the
+ *   primary key, and the plan says to check it;
+ * - else a column named for a person, `user_id` or `customerId`;
+ * - else, for a people table, its own id. A people table that links to another (`customers.user_id`
+ *   when there's a `users` table) takes the link: erasure looks the person up by it.
  */
-function subjectColumn(table: SchemaTable, people: readonly SchemaTable[], known: ReadonlySet<string>): SchemaColumn | undefined {
-  const others = people.filter((p) => p !== table);
-  // Only tables named for people alone (`users`, not `org_users`) count as where a link points.
-  const otherWords = new Set(others.filter((p) => names(p).some((n) => tokenize(n).length === 1)).map(peopleWord));
-  const linked = table.columns
-    .map((column) => ({ column, tokens: names(column).map(tokenize).find((t) => t.length >= 2 && t[t.length - 1] === "id" && SUBJECT_WORDS.has(t[t.length - 2]!)) }))
-    .filter((c) => c.tokens !== undefined)
+function subjectOf(table: SchemaTable, people: ReadonlySet<string>, schema: Schema): Subject {
+  const isPeople = people.has(table.name);
+  const column = (name: string) => table.columns.find((c) => c.name === name)!;
+  const links = personLinks(table, people, schema).map(column);
+  const rank = (c: SchemaColumn) => (personNamed(c) ? 2 : 0) + (c.primaryKey ? 1 : 0);
+  const byRank = [...links].sort((a, b) => rank(b) - rank(a));
+  // Columns named for a person, with no foreign key saying where they point: `orders.user_id`.
+  const named = table.columns
+    .map((c) => ({ c, tokens: names(c).map(tokenize).find((t) => t.length >= 2 && t[t.length - 1] === "id" && SUBJECT_WORDS.has(t[t.length - 2]!)) }))
+    .filter((x) => x.tokens !== undefined && !links.includes(x.c))
     .sort((a, b) => a.tokens!.length - b.tokens!.length);
-  const otherNames = new Set(others.flatMap(names));
-  // A people table the schema doesn't define counts too: Supabase's auth.users, which profiles.id references.
-  const external = (ref: string) => !known.has(ref) && isPeopleTable({ name: ref.slice(ref.lastIndexOf(".") + 1), columns: [] });
-  const referenced = (table.references ?? [])
-    .filter((ref) => ref.columns.length === 1 && (otherNames.has(ref.table) || external(ref.table)))
-    .map((ref) => table.columns.find((c) => c.name === ref.columns[0]))
-    .find((c) => c !== undefined);
-  if (isPeopleTable(table)) {
-    // A link to another people table that exists here wins over the table's own id.
-    const toOther = referenced ?? linked.find((l) => otherWords.has(l.tokens![l.tokens!.length - 2]!))?.column;
-    if (toOther) return toOther;
-    const own = table.columns.find((c) => names(c).some((n) => ID_COLUMNS.has(n)));
-    if (own) return own;
+  if (byRank[0]) {
+    const others = byRank.slice(1).map((c) => c.name);
+    if (others.length === 0) return { column: byRank[0] };
+    const all = [byRank[0].name, ...others].join(", ");
+    return {
+      column: byRank[0],
+      todo:
+        `${table.name} has ${byRank.length} columns pointing at a person (${all}). Check subject is the one whose data these rows are: ` +
+        `a person's rows are found by subject alone, so rows that point at them only through ${others.join(" or ")} aren't in their access or erasure requests.`,
+    };
   }
-  if (linked[0]) return linked[0].column;
-  return referenced;
+  if (isPeople) {
+    // A people table named for a link to another people table here: customers.user_id, with a users table.
+    const otherWords = new Set(
+      schema.tables
+        .filter((p) => p !== table && isPeopleTable(p) && names(p).some((n) => tokenize(n).length === 1))
+        .map(peopleWord),
+    );
+    const toOther = named.find((l) => otherWords.has(l.tokens![l.tokens!.length - 2]!))?.c;
+    if (toOther) return { column: toOther };
+    const own = table.columns.find((c) => c.primaryKey && table.columns.filter((x) => x.primaryKey).length === 1) ?? table.columns.find((c) => names(c).some((n) => ID_COLUMNS.has(n)));
+    if (own) return { column: own };
+  }
+  return named[0] ? { column: named[0].c } : {};
 }
 
 /**
@@ -118,23 +133,24 @@ function eraseFor(column: SchemaColumn, guess: PersonalGuess): { erase?: InitEra
 /** Read a schema the way `dpdp-kit init` does: which tables hold personal data, whose it is, and how to erase it. */
 export function planInit(schema: Schema): InitPlan {
   const tables = schema.tables.filter((t) => !t.name.startsWith(OWN_TABLE_PREFIX));
-  const people = tables.filter(isPeopleTable);
-  const known = new Set(schema.tables.flatMap(names));
+  const people = peopleTables(schema);
+  const { resolve } = tableIndex(schema);
   const plan: InitPlan = { tables: [], notPersonal: [] };
+  if (!tableIndex(schema).byName.has("auth.users") && schema.tables.some((t) => t.references?.some((r) => r.table === "auth.users"))) plan.authUsers = true;
   // The people themselves first (users), then what refers to them.
-  for (const table of [...tables.filter(isPeopleTable), ...tables.filter((t) => !isPeopleTable(t))]) {
-    const subject = subjectColumn(table, people, known);
+  for (const table of [...tables.filter((t) => people.has(t.name)), ...tables.filter((t) => !people.has(t.name))]) {
+    const { column: subject, todo: subjectTodo } = subjectOf(table, people, schema);
     const fields: InitField[] = [];
     for (const column of table.columns) {
       if (column === subject || names(column).some((n) => ID_COLUMNS.has(n))) continue;
-      const guess = strongest(guessPersonal(column.name), column.key ? guessPersonal(column.key) : undefined);
+      const guess = guessColumn(table, column, people, resolve);
       if (!guess) continue;
       const { erase, todo } = eraseFor(column, guess);
       const confirm = guess.confidence === "weak" ? "confirm this is personal data" : undefined;
       fields.push({ column, guess, ...(erase ? { erase } : {}), ...(confirm || todo ? { todo: [confirm, todo].filter(Boolean).join("; ") } : {}) });
     }
     if (fields.length === 0) continue;
-    plan.tables.push({ table, ...(subject ? { subject } : {}), fields });
+    plan.tables.push({ table, ...(subject ? { subject } : {}), ...(subjectTodo ? { subjectTodo } : {}), fields });
     if (!subject) plan.notPersonal.push(...fields.map((f) => `${table.name}.${f.column.name}`));
   }
   return plan;
@@ -152,11 +168,26 @@ function fieldLine(f: InitField): string {
   return `${prop(f.column.name)}: { ${parts.join(", ")} },${f.todo ? ` // TODO: ${f.todo}` : ""}`;
 }
 
+/** A comment, wrapped at about 100 columns. */
+function wrap(text: string, prefix: string): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    if (line && prefix.length + line.length + 1 + word.length > 100) {
+      lines.push(prefix + line);
+      line = word;
+    } else line = line ? `${line} ${word}` : word;
+  }
+  if (line) lines.push(prefix + line);
+  return lines;
+}
+
 function tableLines(t: InitTable): string[] {
   const subject = t.subject ? JSON.stringify(t.subject.name) : `"TODO"`;
   return [
     `${prop(t.table.name)}: {`,
     `  table: ${JSON.stringify(t.table.name)},`,
+    ...(t.subjectTodo ? wrap(`TODO: ${t.subjectTodo}`, "  // ") : []),
     `  subject: ${subject},`,
     `  fields: {`,
     ...t.fields.map((f) => `    ${fieldLine(f)}`),
@@ -213,6 +244,25 @@ function renderConfig(plan: InitPlan, options: InitOptions): string {
     `  data: {`,
     ...indent(linked.flatMap(tableLines), "    "),
   ];
+  if (plan.authUsers) {
+    out.push(
+      `    // TODO: Supabase keeps sign-in emails and phone numbers in auth.users. Your SQL doesn't create`,
+      `    // that table, so the audit can't see its columns or warn about them. Map the ones you hold:`,
+      ...indent(
+        [
+          `auth_users: {`,
+          `  table: "auth.users",`,
+          `  subject: "id",`,
+          `  fields: {`,
+          `    email: { category: "contact", purposes: ["account"] },`,
+          `    phone: { category: "contact", purposes: ["account"] },`,
+          `  },`,
+          `},`,
+        ],
+        "    // ",
+      ),
+    );
+  }
   for (const t of unlinked) {
     out.push(
       `    // TODO: ${t.table.name} holds personal data, but has no column saying whose rows they are (a user_id,`,

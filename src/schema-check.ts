@@ -1,5 +1,6 @@
 import type { Issue } from "./audit.js";
 import { type DpdpConfig, type EraseWith, REDACTED } from "./config.js";
+import { peopleTables } from "./people.js";
 import { guessPersonal, type PersonalGuess } from "./personal.js";
 
 /** A column as your ORM sees it: its database name, and the property name in code if different. */
@@ -15,6 +16,8 @@ export interface SchemaColumn {
    * parameters to it. From `mongooseSchema()`, `array` marks an array, so erasure reaches every element.
    */
   sqlType?: string;
+  /** The column is (part of) the table's primary key. Used to find tables that extend a people table, one row per person. */
+  primaryKey?: boolean;
 }
 
 /** A foreign key: these columns point at rows of another table. */
@@ -23,6 +26,8 @@ export interface SchemaReference {
   columns: readonly string[];
   /** The referenced table's database name. */
   table: string;
+  /** The referenced columns, when known. None means the referenced table's primary key. */
+  targetColumns?: readonly string[];
   /** What the database does to these rows when the referenced row is deleted. Default "no action". */
   onDelete?: "cascade" | "set null" | "set default" | "restrict" | "no action";
 }
@@ -129,6 +134,30 @@ function checkEraseAgainstColumn(erase: EraseWith | undefined, column: SchemaCol
 }
 
 /**
+ * Whether a column looks personal, by its name, unless the schema says otherwise:
+ * - a foreign key to another table's row isn't what its name says: `reports.photo_id` is a
+ *   photo's id, not a photo. A link to a people table (`users`, `auth.users`, or a table whose
+ *   primary key references one) is still judged by its name;
+ * - a boolean column isn't contact or identity data: `whatsapp_consent` says whether, not what.
+ *   It can still be other kinds, such as health (`has_diabetes`).
+ *
+ * Only schemas that give types and foreign keys (SQL, Drizzle, Prisma) get these exceptions.
+ * `people` holds people tables' database names, as `peopleTables()` gives them.
+ */
+export function guessColumn(
+  table: SchemaTable,
+  column: SchemaColumn,
+  people: ReadonlySet<string>,
+  resolve: (name: string) => string = (name) => name,
+): PersonalGuess | undefined {
+  const guess = strongest(guessPersonal(column.name), column.key ? guessPersonal(column.key) : undefined);
+  if (!guess) return undefined;
+  if (column.type === "boolean" && (guess.category === "contact" || guess.category === "identity")) return undefined;
+  if ((table.references ?? []).some((r) => r.columns.includes(column.name) && !people.has(resolve(r.table)))) return undefined;
+  return guess;
+}
+
+/**
  * Compare the data map with the real schema, both ways:
  * - columns that look personal but aren't in the data map (strong guesses are errors, weak ones
  *   warnings), so a new `phone` column can't ship without a purpose;
@@ -202,12 +231,14 @@ export function checkSchema(config: DpdpConfig<string>, schema: Schema): Issue[]
   }
 
   // 3. Every column that looks personal must be in the data map or in notPersonal.
+  const people = peopleTables(schema);
+  const resolve = (name: string) => byName.get(name)?.name ?? name;
   for (const table of new Set(byName.values())) {
     if (table.name.startsWith(OWN_TABLE_PREFIX) || ignoredTables.has(table)) continue;
     const known = mapped.get(table.name) ?? [];
     for (const column of table.columns) {
       if (known.includes(column) || ignoredColumns.has(column)) continue;
-      const guess = strongest(guessPersonal(column.name), column.key ? guessPersonal(column.key) : undefined);
+      const guess = guessColumn(table, column, people, resolve);
       if (!guess) continue;
       issues.push({
         level: guess.confidence === "strong" ? "error" : "warning",

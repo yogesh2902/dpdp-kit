@@ -635,9 +635,17 @@ export function drizzleSchema(module: Record<string, unknown>): Schema {
     if (!is(value, Table)) continue;
     const name = getTableName(value);
     if (tables.has(name)) continue;
+    const composite = new Set((tableConfig(value)?.primaryKeys ?? []).flatMap((pk) => pk.columns.map((c) => c.name)));
     const columns = Object.entries(getTableColumns(value)).map(([key, column]) => {
       const type = ["string", "number", "boolean"].includes(column.dataType) ? (column.dataType as "string" | "number" | "boolean") : "other";
-      return { name: column.name, ...(key === column.name ? {} : { key }), notNull: column.notNull, type, sqlType: column.getSQLType() } as const;
+      return {
+        name: column.name,
+        ...(key === column.name ? {} : { key }),
+        notNull: column.notNull,
+        type,
+        sqlType: column.getSQLType(),
+        ...(column.primary || composite.has(column.name) ? { primaryKey: true } : {}),
+      } as const;
     });
     const references = foreignKeys(value);
     tables.set(name, { name, columns, ...(references.length ? { references } : {}) });
@@ -657,17 +665,20 @@ function accessWhere(filter: AccessFilter) {
 
 /** A Drizzle table's foreign keys, for Postgres, MySQL and SQLite tables. */
 function foreignKeys(table: Table): SchemaReference[] {
-  const config = is(table, PgTable)
-    ? pgTableConfig(table)
-    : is(table, MySqlTable)
-      ? mysqlTableConfig(table)
-      : is(table, SQLiteTable)
-        ? sqliteTableConfig(table)
-        : undefined;
-  return (config?.foreignKeys ?? []).map((fk) => {
+  return (tableConfig(table)?.foreignKeys ?? []).map((fk) => {
     const ref = fk.reference();
-    return { columns: ref.columns.map((c) => c.name), table: getTableName(ref.foreignTable), ...(fk.onDelete ? { onDelete: fk.onDelete } : {}) };
+    return {
+      columns: ref.columns.map((c) => c.name),
+      table: getTableName(ref.foreignTable),
+      targetColumns: ref.foreignColumns.map((c) => c.name),
+      ...(fk.onDelete ? { onDelete: fk.onDelete } : {}),
+    };
   });
+}
+
+/** A Drizzle table's foreign keys and composite primary keys, for Postgres, MySQL and SQLite tables. */
+function tableConfig(table: Table) {
+  return is(table, PgTable) ? pgTableConfig(table) : is(table, MySqlTable) ? mysqlTableConfig(table) : is(table, SQLiteTable) ? sqliteTableConfig(table) : undefined;
 }
 
 /** Rows from `db.execute()`, whichever Postgres driver Drizzle wraps. */

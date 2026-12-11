@@ -22,7 +22,7 @@ describe("prismaSchema", () => {
       ["products", "Product"],
     ]);
     expect(schema.tables[0]!.columns).toEqual([
-      { name: "id", notNull: true, type: "string", sqlType: "text" },
+      { name: "id", notNull: true, type: "string", sqlType: "text", primaryKey: true },
       { name: "phone", notNull: false, type: "string", sqlType: "text" },
       { name: "name", notNull: false, type: "string", sqlType: "text" },
       { name: "interests", notNull: false, type: "string", sqlType: "text" },
@@ -75,7 +75,7 @@ describe("prismaSchema", () => {
       name: "members",
       key: "Member",
       columns: [
-        { name: "id", notNull: true, type: "number", sqlType: "integer" },
+        { name: "id", notNull: true, type: "number", sqlType: "integer", primaryKey: true },
         { name: "uid", notNull: true, type: "string", sqlType: "uuid" },
         { name: "e_mail", key: "email", notNull: true, type: "string", sqlType: "varchar(255)" },
         { name: "tags", notNull: false, type: "other", sqlType: "text[]" },

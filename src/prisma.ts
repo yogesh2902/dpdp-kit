@@ -125,14 +125,17 @@ export function prismaSchema(text: string): Schema {
 
   const tables: SchemaTable[] = [];
   const tableOf = new Map<string, string>(); // model name -> table name
-  const relations: Array<{ model: string; fields: string[]; target: string; onDelete: SchemaReference["onDelete"] }> = [];
+  const relations: Array<{ model: string; fields: string[]; target: string; references: string[]; onDelete: SchemaReference["onDelete"] }> = [];
   for (const block of all) {
     if (block.kind !== "model" && block.kind !== "view") continue;
     const columns: SchemaColumn[] = [];
     let tableName = block.name;
+    let compositeId: string[] = [];
     for (const line of block.lines) {
       if (line.startsWith("@@")) {
         tableName = mapName(line, "@@") ?? tableName;
+        const id = /^@@id\(\s*(?:fields\s*:\s*)?\[([^\]]*)\]/.exec(line)?.[1];
+        if (id) compositeId = fieldList(id);
         continue;
       }
       const m = /^(\w+)\s+(Unsupported\(\s*"(?:[^"\\]|\\.)*"\s*\)|[\w.]+)(\[\])?(\?)?(.*)$/.exec(line);
@@ -146,8 +149,9 @@ export function prismaSchema(text: string): Schema {
           const action = /onDelete\s*:\s*(\w+)/.exec(relation)?.[1];
           relations.push({
             model: block.name,
-            fields: fields.split(",").map((f) => f.trim()).filter(Boolean),
+            fields: fieldList(fields),
             target: typeName,
+            references: fieldList(/references\s*:\s*\[([^\]]*)\]/.exec(relation)?.[1] ?? ""),
             // Prisma's defaults: SetNull for an optional relation, Restrict for a required one.
             onDelete: PRISMA_ACTIONS[action ?? (optional ? "SetNull" : "Restrict")] ?? "no action",
           });
@@ -173,8 +177,10 @@ export function prismaSchema(text: string): Schema {
         notNull: !optional && !list,
         type: list ? "other" : type,
         ...(sqlType ? { sqlType } : {}),
+        ...(/@id\b/.test(attrs) ? { primaryKey: true } : {}),
       });
     }
+    for (const column of columns) if (compositeId.includes(column.key ?? column.name)) column.primaryKey = true;
     tableOf.set(block.name, tableName);
     tables.push({ name: tableName, ...(tableName === block.name ? {} : { key: block.name }), columns });
   }
@@ -182,11 +188,25 @@ export function prismaSchema(text: string): Schema {
     const table = tables.find((t) => (t.key ?? t.name) === r.model);
     if (!table) continue;
     const columnName = (field: string) => table.columns.find((c) => (c.key ?? c.name) === field)?.name ?? field;
-    const reference: SchemaReference = { columns: r.fields.map(columnName), table: tableOf.get(r.target) ?? r.target, ...(r.onDelete ? { onDelete: r.onDelete } : {}) };
+    const target = tables.find((t) => (t.key ?? t.name) === r.target);
+    const targetColumns = r.references.map((field) => target?.columns.find((c) => (c.key ?? c.name) === field)?.name ?? field);
+    const reference: SchemaReference = {
+      columns: r.fields.map(columnName),
+      table: tableOf.get(r.target) ?? r.target,
+      ...(targetColumns.length > 0 ? { targetColumns } : {}),
+      ...(r.onDelete ? { onDelete: r.onDelete } : {}),
+    };
     Object.assign(table, { references: [...(table.references ?? []), reference] });
   }
   return { tables };
 }
+
+/** `a, b` → `["a", "b"]`; `a(sort: Desc)` → `a`. */
+const fieldList = (list: string) =>
+  list
+    .split(",")
+    .map((f) => f.trim().replace(/\(.*$/, ""))
+    .filter(Boolean);
 
 const PRISMA_ACTIONS: Record<string, SchemaReference["onDelete"]> = {
   Cascade: "cascade",

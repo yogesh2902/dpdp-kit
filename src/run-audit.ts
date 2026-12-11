@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { audit, type Issue } from "./audit.js";
 import type { DpdpConfig } from "./config.js";
@@ -127,14 +127,63 @@ export async function loadPrismaSchema(path: string): Promise<Schema> {
 }
 
 /**
+ * The file a psql meta-command includes, as an absolute path: `\ir file` relative to the including
+ * file, `\i file` to where psql runs (here, the current folder). Other meta-commands include nothing.
+ */
+function includeOf(text: string, file: string): string | undefined {
+  const m = /^(i|include|ir|include_relative)\s+('(?:[^']|'')*'|\S+)/.exec(text);
+  if (!m) return undefined;
+  const target = m[2]!.startsWith("'") ? m[2]!.slice(1, -1).replaceAll("''", "'") : m[2]!;
+  return resolve(m[1] === "ir" || m[1] === "include_relative" ? dirname(file) : process.cwd(), target);
+}
+
+const realpath = (file: string) => (existsSync(file) ? realpathSync(file) : undefined);
+
+/**
  * Read plain SQL: a .sql file, or every .sql file in a folder (a migrations folder, such as
  * supabase/migrations), in file name order, which is the order migration tools run them in.
+ *
+ * psql's `\i` and `\ir` lines are followed: the included file is read in their place. Each file is
+ * read once, so a file that includes itself, or two that include each other, stop there. In a
+ * folder, a file that another of its files includes is read where it's included, not again on its
+ * own: `setup.sql` with `\ir app-schema.sql` reads `app-schema.sql` at that line. Other psql
+ * meta-commands, such as `\set` and `\echo`, are skipped.
  */
-export async function loadSqlSchema(path: string): Promise<Schema> {
-  const files = statSync(path).isDirectory() ? sqlFiles(path).map((f) => join(path, f)) : [path];
-  const { sqlSchema } = await import("./sql-schema.js");
+export async function loadSqlSchema(path: string, log?: (line: string) => void): Promise<Schema> {
+  const { metaCommands, sqlSchema } = await import("./sql-schema.js");
+  const read = new Set<string>();
+  /** A file's SQL with what it includes in place. Empty if it has been read already. */
+  const expand = (file: string, from?: string): string => {
+    const real = realpath(file);
+    if (!real) {
+      log?.(`${from ? `${relative(process.cwd(), from)} includes ` : ""}${relative(process.cwd(), file)}, which doesn't exist. Reading the rest without it.`);
+      return "";
+    }
+    if (read.has(real)) return "";
+    read.add(real);
+    const sql = readFileSync(real, "utf8");
+    let out = "";
+    let at = 0;
+    for (const meta of metaCommands(sql)) {
+      out += `${sql.slice(at, meta.start)}\n;\n`;
+      at = meta.end;
+      const include = includeOf(meta.text, real);
+      if (include) out += `${expand(include, real)}\n;\n`;
+    }
+    return out + sql.slice(at);
+  };
+  const parts: string[] = [];
+  if (statSync(path).isDirectory()) {
+    const files = sqlFiles(path).map((f) => realpathSync(join(path, f)));
+    const included = new Set(
+      files.flatMap((file) => metaCommands(readFileSync(file, "utf8")).map((meta) => realpath(includeOf(meta.text, file) ?? "") ?? "")),
+    );
+    for (const file of files) if (!included.has(file)) parts.push(expand(file));
+    // Files that are only included by each other, in a cycle, are read in name order.
+    for (const file of files) parts.push(expand(file));
+  } else parts.push(expand(path));
   // A file needn't end with a semicolon, so each one ends its last statement.
-  const schema = sqlSchema(files.map((f) => readFileSync(f, "utf8")).join("\n;\n"));
+  const schema = sqlSchema(parts.join("\n;\n"));
   if (schema.tables.length === 0) {
     throw new Error(`${path} has no CREATE TABLE statements. Point --schema at the .sql file or folder (e.g. supabase/migrations) that creates your tables.`);
   }
@@ -158,7 +207,7 @@ export function loadSchema(path: string, log?: (line: string) => void): Promise<
   const dir = statSync(path).isDirectory();
   const prisma = path.endsWith(".prisma") || (dir && readdirSync(path, { recursive: true, encoding: "utf8" }).some((f) => f.endsWith(".prisma")));
   if (prisma) return loadPrismaSchema(path);
-  if (path.endsWith(".sql")) return loadSqlSchema(path);
+  if (path.endsWith(".sql")) return loadSqlSchema(path, log);
   if (dir && sqlFiles(path).length > 0) {
     const modules = moduleFiles(path);
     if (modules.length > 0) {
@@ -167,7 +216,7 @@ export function loadSchema(path: string, log?: (line: string) => void): Promise<
           `For a Drizzle schema or Mongoose models instead, point --schema at the file that defines them, e.g. ${relative(process.cwd(), modules[0]!)}.`,
       );
     }
-    return loadSqlSchema(path);
+    return loadSqlSchema(path, log);
   }
   return loadDrizzleSchema(path);
 }

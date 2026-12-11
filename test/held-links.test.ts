@@ -43,9 +43,9 @@ const issues = (text: string) => checkSchema(config, prismaSchema(text)).map((i)
 describe("audit --schema: foreign keys from a held table", () => {
   it("reads Prisma relations, with Prisma's defaults", () => {
     const required = prismaSchema(prisma(`userId String @map("user_id")\n user User @relation(fields: [userId], references: [id])`));
-    expect(required.tables[1]!.references).toEqual([{ columns: ["user_id"], table: "users", onDelete: "restrict" }]);
+    expect(required.tables[1]!.references).toEqual([{ columns: ["user_id"], table: "users", targetColumns: ["id"], onDelete: "restrict" }]);
     const optional = prismaSchema(prisma(`userId String? @map("user_id")\n user User? @relation(fields: [userId], references: [id])`));
-    expect(optional.tables[1]!.references).toEqual([{ columns: ["user_id"], table: "users", onDelete: "set null" }]);
+    expect(optional.tables[1]!.references).toEqual([{ columns: ["user_id"], table: "users", targetColumns: ["id"], onDelete: "set null" }]);
     expect(required.tables[0]!.references).toBeUndefined(); // the other side holds no key
   });
 
@@ -87,7 +87,7 @@ describe("audit --schema: foreign keys from a held table", () => {
       (t) => [foreignKey({ columns: [t.userId], foreignColumns: [users.id] })],
     );
     const drizzleConfig = { ...config, data: { users: { ...config.data!.users!, table: "users" }, orders: { ...config.data!.orders!, table: "orders" } } } as typeof config;
-    expect(drizzleSchema({ users, orders: cascade }).tables[1]!.references).toEqual([{ columns: ["user_id"], table: "users", onDelete: "cascade" }]);
+    expect(drizzleSchema({ users, orders: cascade }).tables[1]!.references).toEqual([{ columns: ["user_id"], table: "users", targetColumns: ["id"], onDelete: "cascade" }]);
     expect(checkSchema(drizzleConfig, drizzleSchema({ users, orders: cascade })).map((i) => i.code)).toEqual(["held-rows-cascade"]);
     expect(checkSchema(drizzleConfig, drizzleSchema({ users, orders: restrict })).map((i) => i.code)).toEqual(["held-rows-block-delete"]);
   });

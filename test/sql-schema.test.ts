@@ -29,13 +29,13 @@ describe("sqlSchema: a Supabase project's migrations", () => {
   it("reads columns, NOT NULL, primary keys and the reference to auth.users", async () => {
     const profiles = table(await loadSchema(migrations), "profiles")!;
     expect(profiles.columns.map((c) => c.name)).toEqual(["id", "full_name", "username", "email", "date_of_birth", "avatar_url", "updated_at", "phone"]);
-    expect(profiles.columns.find((c) => c.name === "id")).toEqual({ name: "id", notNull: true, type: "other", sqlType: "uuid" });
+    expect(profiles.columns.find((c) => c.name === "id")).toEqual({ name: "id", notNull: true, type: "other", sqlType: "uuid", primaryKey: true });
     expect(profiles.columns.find((c) => c.name === "email")).toEqual({ name: "email", notNull: true, type: "string", sqlType: "text" });
     expect(profiles.columns.find((c) => c.name === "full_name")?.notNull).toBe(false);
     expect(profiles.columns.find((c) => c.name === "updated_at")).toMatchObject({ notNull: true, sqlType: "timestamp with time zone" });
     // added later with ADD COLUMN IF NOT EXISTS; the second email is ignored, so email stays NOT NULL
     expect(profiles.columns.find((c) => c.name === "phone")).toEqual({ name: "phone", notNull: false, type: "string", sqlType: "text" });
-    expect(profiles.references).toEqual([{ columns: ["id"], table: "auth.users", onDelete: "cascade" }]);
+    expect(profiles.references).toEqual([{ columns: ["id"], table: "auth.users", onDelete: "cascade" }]); // no columns: the primary key
   });
 
   it("follows constraints dropped and added again, and columns added in one ALTER", async () => {
@@ -43,7 +43,7 @@ describe("sqlSchema: a Supabase project's migrations", () => {
     expect(orders.columns.map((c) => c.name)).toEqual(["id", "user_id", "shipping_address", "total", "note", "created_at", "gst_invoice_no", "coupon_code"]);
     expect(orders.columns.find((c) => c.name === "id")).toMatchObject({ notNull: true, type: "number", sqlType: "bigint" });
     expect(orders.columns.find((c) => c.name === "total")).toMatchObject({ notNull: true, type: "number", sqlType: "numeric(10,2)" });
-    expect(orders.references).toEqual([{ columns: ["user_id"], table: "profiles", onDelete: "restrict" }]);
+    expect(orders.references).toEqual([{ columns: ["user_id"], table: "profiles", targetColumns: ["id"], onDelete: "restrict" }]);
   });
 
   it("reads one .sql file too", async () => {
@@ -97,7 +97,7 @@ describe("sqlSchema: statements", () => {
       ["org_id", false, "other"],
       ["team_id", false, "other"],
     ]);
-    expect(table(schema, "people")?.references).toEqual([{ columns: ["org_id", "team_id"], table: "orgs", onDelete: "cascade" }]);
+    expect(table(schema, "people")?.references).toEqual([{ columns: ["org_id", "team_id"], table: "orgs", targetColumns: ["id", "team"], onDelete: "cascade" }]);
   });
 
   it("reads a schema dump (supabase db dump), with quoted type names and constraints added after the table", () => {
@@ -117,7 +117,7 @@ describe("sqlSchema: statements", () => {
       ["task", false, "string"],
       ["phone", false, "string"],
     ]);
-    expect(table(schema, "todos")?.references).toEqual([{ columns: ["user_id"], table: "auth.users", onDelete: "cascade" }]);
+    expect(table(schema, "todos")?.references).toEqual([{ columns: ["user_id"], table: "auth.users", targetColumns: ["id"], onDelete: "cascade" }]);
   });
 
   it("ignores semicolons and SQL inside strings, dollar quotes and comments", () => {
@@ -151,7 +151,7 @@ describe("sqlSchema: statements", () => {
       ["phone", true, "text"],
       ["age", false, "integer"],
     ]);
-    expect(table(schema, "addresses")?.references).toEqual([{ columns: ["user_id"], table: "customers" }]);
+    expect(table(schema, "addresses")?.references).toEqual([{ columns: ["user_id"], table: "customers", targetColumns: ["id"] }]);
     expect(table(schema, "addresses")?.columns.find((c) => c.name === "line1")).toMatchObject({ type: "string", sqlType: "varchar(200)" });
   });
 

@@ -16,6 +16,10 @@ Without `--schema` it looks, in order, for `prisma/schema.prisma` or a `prisma/s
 
 A table's own `id` is whose row it is for tables named for people (`users`, `customers`). A table that links to another people table uses the link instead: `project_members.user_id`, or `customers.user_id` when there's a `users` table. A foreign key to a people table outside the schema counts too, so a Supabase `profiles` table whose `id` references `auth.users` uses `id`.
 
+New in 0.8, `init` follows foreign keys through tables that extend a people table one to one. A table whose primary key references a people table's primary key is a people table too: `profiles` above, and `private_profiles` when its `id` references `profiles (id)`. Then any column whose foreign key points at one of them says whose rows they are, whatever it's called: `spots.created_by` or `spot_fixes.sent_by`, referencing `profiles (id)`. When a table has more than one, a column named for a person (`user_id`, `person`) wins, then the primary key, then the first column, and a TODO above `subject` says to check it. In a `reports` table with `reporter_id` and `user_id`, the draft picks `user_id`, and the TODO notes that a person's rows are found by `subject` alone, so reports they only sent, through `reporter_id`, aren't in their access or erasure requests.
+
+When the schema references Supabase's `auth.users`, the draft also has a commented example mapping its `email` and `phone`, which Supabase keeps for sign-in. Your SQL doesn't create that table, so the audit can't see its columns or warn about them: map the ones you hold.
+
 The draft maps every column whose name looks personal, the same way the [drift check](#catch-schema-drift) recognises them:
 
 - **One purpose to start**, `account`, with `basis: "consent"` and a TODO description. Which purposes you have, and whether each rests on consent or a legitimate use, is your company's decision. Split it up and change it.
@@ -82,7 +86,12 @@ It checks both directions:
 
   Keep the link as a plain, indexed column instead.
 
-Columns that describe data rather than hold it, such as `email_verified_at`, `phone_confirmed` and `address_type`, are not flagged. For anything that only looks personal, list it under `notPersonal` in the config:
+Columns that describe data rather than hold it, such as `email_verified_at`, `phone_confirmed` and `address_type`, are not flagged. New in 0.8, where the schema gives column types and foreign keys (SQL, Drizzle and Prisma, not Mongoose), two more kinds aren't flagged by their name alone:
+
+- A foreign key to another table's row. `reports.photo_id`, referencing `spot_photos`, is a photo's id, not a photo. A link to a people table is still judged by its name.
+- A boolean column, for contact and identity words. `whatsapp_consent` says whether, not what. A boolean named for other kinds of data, such as `upi_linked`, is still flagged.
+
+`birth_date date` and `phone text` are flagged as before. For anything that only looks personal, list it under `notPersonal` in the config:
 
 ```ts
 notPersonal: ["products.name", "branches.*"], // database table and column names
@@ -97,6 +106,8 @@ With no ORM schema, point `--schema` at the SQL instead: one `.sql` file, such a
 It reads `CREATE TABLE` (with `IF NOT EXISTS`, `NOT NULL`, `DEFAULT`, `PRIMARY KEY`, `UNIQUE`, `REFERENCES … ON DELETE`, and table constraints) and the `ALTER TABLE` changes after it: `ADD COLUMN [IF NOT EXISTS]`, `DROP COLUMN`, `RENAME`, `ALTER COLUMN … SET` or `DROP NOT NULL` and `TYPE`, `ADD` and `DROP CONSTRAINT`, and `DROP TABLE`. Everything else is skipped: functions, triggers, policies, `do $$ … $$` blocks, grants, comments and inserts. The SQL is parsed, never run.
 
 Tables in `public` are named without the schema (`profiles`, or `public.profiles` in the data map); tables in other schemas keep it (`billing.invoices`), and so must the data map. Supabase creates `auth.users` and `storage.objects` itself, so they're never in your SQL: a data map table in a schema your SQL doesn't define is left unchecked, while one in `public`, or in a schema your SQL creates, must exist. Account deletion still counts it, so a held table that references `auth.users` with `ON DELETE CASCADE` is caught. A foreign key to a table the SQL doesn't create keeps its name (`auth.users`). Bare names are lowercased, as Postgres does; quoted names keep their case. SQLite and MySQL table definitions are read too.
+
+New in 0.8, psql's `\i` and `\ir` include lines are followed, so a `setup.sql` that runs `\ir ../docs/reference/schema.sql` reads that file at that line. `\ir` is relative to the including file and `\i` to the folder you run the command in. Each file is read once. In a folder, a file that another of its files includes is read where it's included, not again in name order, so `setup.sql` decides the order. Files that include each other stop at the first repeat. An included file that doesn't exist is reported and skipped. Other psql meta-commands, such as `\set` and `\echo`, are skipped.
 
 From code, `checkSchema(config, drizzleSchema(schema))` returns the same issues. `drizzleSchema` comes from `dpdp-kit/drizzle`, `prismaSchema(text)` from `dpdp-kit/prisma`, `mongooseSchema(models)` from `dpdp-kit/mongodb`, and `sqlSchema(text)` from `dpdp-kit`. Mongoose models are tables named after their collections, with the model name as a key; nested fields are paths like `profile.phone`, and `id` means `_id`.
 

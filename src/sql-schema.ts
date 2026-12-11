@@ -18,8 +18,33 @@ const WORD = /[A-Za-z0-9_$\u0080-￿]+/y;
 const NUMBER = /[0-9][0-9A-Za-z_.]*/y;
 const DOLLAR_TAG = /\$(?:[A-Za-z_\u0080-￿][A-Za-z0-9_\u0080-￿]*)?\$/y;
 
+/** A psql meta-command (`\set`, `\echo`, `\ir file`): from its backslash to the end of the line. */
+export interface MetaCommand {
+  /** Where it starts, at the backslash, and ends, before the newline. */
+  start: number;
+  end: number;
+  /** The command and its arguments, without the backslash: `ir ../docs/schema.sql`. */
+  text: string;
+}
+
+/** The psql meta-commands in a script, outside strings, `$$` bodies and comments. */
+export function metaCommands(sql: string): MetaCommand[] {
+  const meta: MetaCommand[] = [];
+  lex(sql, meta);
+  return meta;
+}
+
 /** Split SQL into statements of tokens, dropping comments. Semicolons inside strings and `$$` bodies don't split. */
 function statements(sql: string): Token[][] {
+  return lex(sql, []);
+}
+
+/**
+ * Split SQL into statements of tokens, dropping comments and psql meta-commands (collected in
+ * `meta`). A meta-command ends the statement before it, as psql's `\g` would; it runs to the end of
+ * its line.
+ */
+function lex(sql: string, meta: MetaCommand[]): Token[][] {
   const out: Token[][] = [];
   let current: Token[] = [];
   const n = sql.length;
@@ -77,6 +102,12 @@ function statements(sql: string): Token[][] {
       const num = match(NUMBER)!;
       current.push({ t: "id", v: num, quoted: false });
       i += num.length;
+    } else if (ch === "\\") {
+      const end = sql.indexOf("\n", i);
+      meta.push({ start: i, end: end < 0 ? n : end, text: sql.slice(i + 1, end < 0 ? n : end).trim() });
+      if (current.length > 0) out.push(current);
+      current = [];
+      i = end < 0 ? n : end;
     } else if (ch === ";") {
       if (current.length > 0) out.push(current);
       current = [];
@@ -312,7 +343,7 @@ const ACTIONS: Record<string, NonNullable<SchemaReference["onDelete"]>> = {
 /** `REFERENCES table [(columns)] [MATCH …] [ON DELETE action] [ON UPDATE action] [DEFERRABLE …]`, after `REFERENCES`. */
 function readReference(c: Cursor, columns: string[]): SchemaReference {
   const table = tableName(c.qualified());
-  if (c.punct("(")) c.skip();
+  const targetColumns = c.punct("(") ? c.names() : [];
   let onDelete: SchemaReference["onDelete"];
   for (;;) {
     if (c.accept("match")) c.i++;
@@ -326,7 +357,7 @@ function readReference(c: Cursor, columns: string[]): SchemaReference {
     } else if (c.accept("not", "deferrable") || c.accept("deferrable") || c.accept("initially", "deferred") || c.accept("initially", "immediate")) continue;
     else break;
   }
-  return { columns, table, ...(onDelete ? { onDelete } : {}) };
+  return { columns, table, ...(targetColumns.length > 0 ? { targetColumns } : {}), ...(onDelete ? { onDelete } : {}) };
 }
 
 /** `public.profiles` and `profiles` are `profiles`; tables in other schemas keep theirs: `billing.invoices`. */
@@ -366,7 +397,10 @@ function readColumn(c: Cursor, table: string): { column: SchemaColumn; refs: Ref
     }
     if (c.accept("not", "null")) column.notNull = true;
     else if (c.accept("null")) column.notNull = false;
-    else if (c.accept("primary", "key")) column.notNull = true;
+    else if (c.accept("primary", "key")) {
+      column.notNull = true;
+      column.primaryKey = true;
+    }
     else if (c.accept("default")) skipExpression(c);
     else if (c.accept("references")) refs.push({ ref: readReference(c, [name]), name: constraint ?? fkeyName(table, [name]) });
     else if (c.accept("check")) c.skip();
@@ -393,7 +427,11 @@ function readTableConstraint(c: Cursor, table: Table): boolean {
   const constraint = c.accept("constraint") ? c.name() : undefined;
   if (c.accept("primary", "key")) {
     const columns = c.punct("(") ? c.names() : [];
-    for (const col of table.columns) if (columns.includes(col.name)) col.notNull = true;
+    for (const col of table.columns) {
+      if (!columns.includes(col.name)) continue;
+      col.notNull = true;
+      col.primaryKey = true;
+    }
     return true;
   }
   if (c.accept("foreign", "key")) {
@@ -522,6 +560,12 @@ function alterTable(c: Cursor, tables: Map<string, Table>) {
       if (from === undefined || to === undefined) continue;
       for (const col of table.columns) if (col.name === from) col.name = to;
       for (const r of table.refs) r.ref = { ...r.ref, columns: r.ref.columns.map((x) => (x === from ? to : x)) };
+      // Foreign keys that point at the column follow it.
+      for (const t of tables.values()) {
+        for (const r of t.refs) {
+          if (r.ref.table === table.name && r.ref.targetColumns) r.ref = { ...r.ref, targetColumns: r.ref.targetColumns.map((x) => (x === from ? to : x)) };
+        }
+      }
     } else if (a.accept("alter")) {
       a.accept("column");
       const column = table.columns.find((col) => col.name === a.tokens[a.i]?.v);
