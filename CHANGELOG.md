@@ -28,6 +28,7 @@ To be folded into 0.8.0 at release.
 - **`dpdp-kit init` finds Supabase projects** (`supabase/schemas/`, then `supabase/migrations/`, then `.sql` files in `supabase/`), and takes a foreign key to a people table outside the schema, such as `profiles.id` referencing `auth.users`, as whose rows they are.
 - **`adultsOnly: { note }`** for a service that refuses anyone under 18: it clears `children-config-missing` for a date of birth collected only to turn children away, the evidence report says the service refuses children and how (citing Fourth Schedule item B6), and recording a child's age status or a guardian's consent throws `adults-only`. The audit errors on an empty `note` (`adults-only-note-missing`) and on `adultsOnly` with `children` (`children-adults-only-conflict`). It doesn't touch `dpdp_subjects`.
 - **The evidence report lists people with no age status recorded** under "What needs attention" when `children` is set: they are treated as adults, which is dpdp-kit's default, not a legal position.
+- **A Supabase guide** ([dpdp-kit.js.org/docs/supabase](https://dpdp-kit.js.org/docs/supabase/)): a config from your migrations, mapping `auth.users`, the audit in CI, Supabase as a Data Processor, row-level security as access control, erasing files in Storage with a processor hook, the runtime over a Postgres connection, and keeping dpdp-kit's tables out of the Data API.
 
 ### Changed
 
