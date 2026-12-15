@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.9.1
+
+**Upgrade if your tables link to the account with `ON DELETE SET NULL`.** Deleting an account could leave the person's data in those tables and still report it erased.
 
 ### Fixed
 
