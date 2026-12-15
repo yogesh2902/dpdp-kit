@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Deleting an account no longer leaves the person's data in tables linked with `ON DELETE SET NULL`.** The account's row could be deleted first, which cleared whose the other rows were. The erasure of those rows then changed nothing and was still reported as `done`. Now `retention.run()` erases the person's other rows first and the account last, also with a batch `limit`, several servers, or a table that fails and is retried. [Docs](https://dpdp-kit.js.org/docs/erasure/#carrying-it-out).
+- **`init` and `audit --schema` notice `username` and `nickname` columns.** They're warnings, since `smtp_username` is a setting. `init` gives each erased username its own placeholder, as such columns are often `UNIQUE`.
+
+### Added
+
+- **`audit --schema` warns when rows lose their link before they're erased**: `ON DELETE SET NULL` on the subject column, where the rows wait longer than the account or the data map doesn't show which table is the account. `held-link-lost` is no longer reported for a legal hold that ends by the time the account goes.
+- A guide to [rows two people share](https://dpdp-kit.js.org/docs/erasure/#rows-two-people-share), such as a game or a chat message, and `init` points to it.
+
+### Upgrading from 0.9.0
+
+There's no database migration. The new warnings don't fail `--strict` in 0.9.
+
+- **Check for accounts deleted with 0.9.0 or earlier.** If a table in your data map links to the account with `ON DELETE SET NULL`, look for rows where that column is `NULL`: they may still hold the person's data, and dpdp-kit can't find them by person any more.
+- **Rows that survived by accident are now deleted with the account**, as the data map says. If they're someone else's too, [keep them](https://dpdp-kit.js.org/docs/erasure/#rows-two-people-share).
+
 ## 0.9.0
 
 **Complete erasure.** A person's uploads in Supabase Storage or S3 are now erased with their data, and tables such as ratings or blocks can lose whole rows when their purpose ends. The runtime also works in Supabase Edge Functions. And a fix worth upgrading for: someone who withdrew consent and then consented again could still have their data erased when the old date came.

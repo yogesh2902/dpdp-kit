@@ -113,7 +113,8 @@ describe("retention: running", () => {
     const { dpdp, store, clock } = setup();
     const failing = createDpdp({ config, store, now: () => new Date(Date.parse(clock.iso(400 * DAY))) }); // no `data`
     await dpdp.erasure.deleteAccount("u2");
-    for (let i = 0; i < 6; i++) await failing.retention.run();
+    // Five runs for the other tables, then five for the account, which waits for them.
+    for (let i = 0; i < 10; i++) await failing.retention.run();
     const users = (await failing.retention.tasks({ subjectId: "u2" })).find((t) => t.table === "users")!;
     expect(users).toMatchObject({ status: "failed", attempts: 5 });
     expect(users.lastError).toMatch(/No data access configured/);

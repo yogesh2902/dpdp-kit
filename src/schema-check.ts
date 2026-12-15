@@ -1,7 +1,9 @@
 import type { Issue } from "./audit.js";
 import { type DpdpConfig, type EraseWith, REDACTED, type TableDef } from "./config.js";
-import { peopleTables } from "./people.js";
+import { planErasure } from "./erasure.js";
+import { deletionRank, peopleTables } from "./people.js";
 import { guessPersonal, type PersonalGuess } from "./personal.js";
+import { tasksFromPlan } from "./retention.js";
 
 /** A column as your ORM sees it: its database name, and the property name in code if different. */
 export interface SchemaColumn {
@@ -264,14 +266,26 @@ export function checkSchema(config: DpdpConfig<string>, schema: Schema): Issue[]
         message:
           `Looks like personal data (${guess.category}, matched "${guess.matched}") but isn't in the data map. ` +
           `Add it under \`data\` with the purposes it's held for, or add "${table.name}.${column.name}" to \`notPersonal\`.`,
+        ...(guess.since && guess.confidence === "weak" ? { since: guess.since } : {}),
       });
     }
   }
 
-  // 4. A table under a legal hold must survive deleting the rows it points at.
-  issues.push(...checkHeldReferences(config, byName, outside));
+  // 4. Deleting an account mustn't delete held rows, or lose track of rows still to be erased.
+  issues.push(...checkAccountReferences(config, byName, outside));
 
   return issues;
+}
+
+/** When each data map table is erased or deleted after an account deletion, as `tasksFromPlan` dates it. Undefined if the config isn't valid yet. */
+function deletionTimes(config: DpdpConfig<string>): Map<string, number> | undefined {
+  try {
+    const plan = planErasure(config, { subjectId: "audit", reason: "account-deletion", ended: Object.keys(config.purposes), remaining: [] });
+    const tasks = tasksFromPlan(config, plan, new Date(0).toISOString());
+    return new Map(tasks.flatMap((t) => (t.table !== undefined && t.kind !== "delete-files" ? [[t.table, Date.parse(t.dueAt)] as const] : [])));
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -280,17 +294,53 @@ export function checkSchema(config: DpdpConfig<string>, schema: Schema): Issue[]
  * ON DELETE CASCADE deletes the held rows with the account, SET NULL on the subject column loses
  * whose rows they are (so they can't be anonymised when the hold ends), and RESTRICT or NO ACTION
  * make the deletion fail for as long as the held rows exist.
+ *
+ * SET NULL matters without a hold too. Rows due at the same time as the account are erased before
+ * it, but rows due later have already lost their link by then.
  */
-function checkHeldReferences(config: DpdpConfig<string>, byName: Map<string, SchemaTable>, outside: (name: string) => boolean): Issue[] {
+function checkAccountReferences(config: DpdpConfig<string>, byName: Map<string, SchemaTable>, outside: (name: string) => boolean): Issue[] {
   const issues: Issue[] = [];
   const entries = Object.entries(config.data ?? {});
   // A table outside your SQL (auth.users) is still deleted with the account when the data map has it.
   const deletedName = (table: string) => byName.get(table)?.name ?? (outside(table) ? table : undefined);
   const deleted = new Set(entries.filter(([, def]) => !def.legalHold).flatMap(([, def]) => (deletedName(def.table) ? [deletedName(def.table)!] : [])));
+  const times = deletionTimes(config);
+  /** Why these rows lose their link before they're erased, or undefined if they're erased first. */
+  const lostTo = (key: string, def: TableDef, target: string): "later" | "order" | undefined => {
+    const targets = entries.filter(([, d]) => !d.legalHold && deletedName(d.table) === target);
+    if (!times) return def.legalHold ? "later" : undefined;
+    const at = times.get(key);
+    if (at === undefined) return undefined;
+    if (targets.some(([k]) => (times.get(k) ?? Infinity) < at)) return "later";
+    return targets.some(([, d]) => deletionRank(d) <= deletionRank(def)) ? "order" : undefined;
+  };
   for (const [key, def] of entries) {
     const hold = def.legalHold;
     const held = byName.get(def.table);
-    if (!hold || !held) continue;
+    if (!held) continue;
+    if (!hold) {
+      const own = held.columns.find((c) => matches(c, def.subject))?.name;
+      for (const ref of held.references ?? []) {
+        const target = byName.get(ref.table)?.name ?? ref.table;
+        if (!own || !ref.columns.includes(own) || !deleted.has(target) || target === held.name) continue;
+        if (ref.onDelete !== "set null" && ref.onDelete !== "set default") continue;
+        const lost = lostTo(key, def, target);
+        if (!lost) continue;
+        issues.push({
+          level: "warning",
+          code: "erasure-link-lost",
+          path: `schema.${held.name}.${ref.columns.join(",")}`,
+          message:
+            `${held.name}.${ref.columns.join(", ")} references ${target} with ON DELETE ${ref.onDelete.toUpperCase()}, so deleting an account clears whose ${held.name} rows they are. ` +
+            (lost === "later"
+              ? `They're due to be erased later than ${target} (see afterWithdrawal), and can't be found by then. `
+              : `dpdp-kit can't tell from the data map that ${target} must go last, so the ${held.name} rows may not be found. `) +
+            `Use ON DELETE CASCADE if the rows should go with the account. Otherwise drop the foreign key and keep ${ref.columns.join(", ")} as a plain, indexed column.`,
+          since: "0.9",
+        });
+      }
+      continue;
+    }
     const subject = held.columns.find((c) => matches(c, def.subject))?.name;
     for (const ref of held.references ?? []) {
       const target = byName.get(ref.table)?.name ?? ref.table;
@@ -308,7 +358,7 @@ function checkHeldReferences(config: DpdpConfig<string>, byName: Map<string, Sch
           message: `${where} references ${target} with ON DELETE CASCADE, so deleting an account also deletes the ${held.name} rows that ${keep} says to keep. ${plain}`,
         });
       } else if (onDelete === "set null" || onDelete === "set default") {
-        if (subject && ref.columns.includes(subject)) {
+        if (subject && ref.columns.includes(subject) && lostTo(key, def, target)) {
           issues.push({
             level: "error",
             code: "held-link-lost",

@@ -13,9 +13,10 @@ const CHILD_SIGNALS = new Set(["date of birth", "birth date", "birthdate", "birt
 
 /**
  * What a field becomes when it's erased, when NULL won't do: `"redact"`, a per-person placeholder
- * email (`erased-<id>@invalid`, since email columns are often UNIQUE too), or a typed value.
+ * email or username (`erased-<id>@invalid`, `erased-<id>`, since those columns are often UNIQUE too),
+ * or a typed value.
  */
-export type InitErase = "redact" | "email-placeholder" | { value: 0 | false };
+export type InitErase = "redact" | "email-placeholder" | "username-placeholder" | { value: 0 | false };
 
 /** One field of the data map `dpdp-kit init` writes. */
 export interface InitField {
@@ -93,7 +94,8 @@ function subjectOf(table: SchemaTable, people: ReadonlySet<string>, schema: Sche
       column: byRank[0],
       todo:
         `${table.name} has ${byRank.length} columns pointing at a person (${all}). Check subject is the one whose data these rows are: ` +
-        `a person's rows are found by subject alone, so rows that point at them only through ${others.join(" or ")} aren't in their access or erasure requests.`,
+        `a person's rows are found by subject alone, so rows that point at them only through ${others.join(" or ")} aren't in their access or erasure requests. ` +
+        `Deleting the account deletes these rows for everyone; to keep them, see https://dpdp-kit.js.org/docs/erasure/#rows-two-people-share`,
     };
   }
   if (isPeople) {
@@ -120,6 +122,9 @@ function eraseFor(column: SchemaColumn, guess: PersonalGuess): { erase?: InitEra
   // Email columns are often UNIQUE too, so each erased row gets its own placeholder.
   if (guess.matched === "email" && !eraseConflict("redact", column)) {
     return { erase: "email-placeholder" };
+  }
+  if ((guess.matched === "username" || guess.matched === "user name") && !eraseConflict("redact", column)) {
+    return { erase: "username-placeholder" };
   }
   if (!eraseConflict("redact", column)) {
     return column.type === "string" ? { erase: "redact" } : { erase: "redact", todo: `${column.name} is NOT NULL: check it accepts the text "[erased]", or set erase: { value: … }` };
@@ -164,6 +169,7 @@ function fieldLine(f: InitField): string {
   if (CHILD_SIGNALS.has(f.guess.matched)) parts.push("childSignal: true");
   if (f.erase === "redact") parts.push(`erase: "redact"`);
   else if (f.erase === "email-placeholder") parts.push("erase: { value: ({ subjectId }) => `erased-${subjectId}@invalid` }");
+  else if (f.erase === "username-placeholder") parts.push("erase: { value: ({ subjectId }) => `erased-${subjectId}` }");
   else if (f.erase) parts.push(`erase: { value: ${JSON.stringify(f.erase.value)} }`);
   return `${prop(f.column.name)}: { ${parts.join(", ")} },${f.todo ? ` // TODO: ${f.todo}` : ""}`;
 }
