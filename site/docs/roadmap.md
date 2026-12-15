@@ -18,10 +18,12 @@ dpdp-kit is growing from a backend toolkit into a full-stack one: the same `dpdp
 | **0.5.0** | [Notices](../notices/) that meet Rule 3, built from the config and saved as proof; [objections](../objections/) to a Section 7(a) use; [rights requests](../rights/) completed (corrections, identity checks, nominees, acknowledgements); [cross-border transfers](../transfers/) (Section 16); an [HTTP API](../http/) for Express, Hono and Next.js; the [evidence report](../evidence/); npm releases with provenance |
 | **0.6.0** | A ready-made consent screen and privacy centre for [React](../react/) and [React Native](../react-native/), on a typed [client](../client/) for the HTTP API; [SQLite and MySQL](../storage/) stores and data access; Next.js and Expo example apps; a contract test suite that every store passes |
 | **0.7.0** | [`dpdp-kit init`](../audit/#start-with-init) writes a starter config from your schema; [children's data](../children/) (Section 9, Rules 10–12): guardian consent checked by your own `verifyGuardian()` and recorded, no tracking or targeted advertising, age and guardian consent screens for React and React Native; [inactivity erasure](../inactivity/) (Rule 8(1)–(2), Third Schedule) with the 48-hour warning; a `dpdp_subjects` table for per-person status |
+| **0.8.0** | [Supabase and plain SQL](../supabase/): `audit --schema` and `init` read `.sql` files; [`adultsOnly`](../children/#adults-only-services) for services that refuse anyone under 18; docs checked against the Gazette texts |
+| **0.9.0** | [Files in Supabase Storage and S3](../files/) erased with the person's data; [`erase: "rows"`](../erasure/#delete-whole-rows) for tables whose rows mean nothing without the person; consenting again stops an earlier erasure; the runtime in [Supabase Edge Functions](../supabase/#8-edge-functions) and Deno |
 
 ## Later
 
-- **Erasure beyond SQL**: files in object storage, caches, search indexes and logs.
+- **Erasure in more places**: caches, search indexes and logs.
 - **Consent Manager interop** (Sections 6(7)–6(9), Rule 4).
 
 Plans can change as the law and the community shape them. Ideas and requests are welcome as [GitHub issues](https://github.com/yogesh2902/dpdp-kit/issues).

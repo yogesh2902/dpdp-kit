@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
+
+**Complete erasure.** A person's uploads in Supabase Storage or S3 are now erased with their data, and tables such as ratings or blocks can lose whole rows when their purpose ends. The runtime also works in Supabase Edge Functions. And a fix worth upgrading for: someone who withdrew consent and then consented again could still have their data erased when the old date came.
 
 ### Added
 
@@ -13,6 +15,15 @@
 
 - **Consenting again stops the erasure an earlier withdrawal scheduled.** Erasure waits for `minimumRetention`, often a year (Rule 8(3)). If the person consented again in that time, 0.8 and earlier still erased their data when the date came, and called the processor's `erase` hook. Now `consent.grant()` cancels those tasks, and `retention.run()` checks each withdrawal and objection task against the purposes that apply when it runs, so tasks already in your database are covered too. A later withdrawal counts its own period. The `consent.granted` event adds `cancelled`.
 - **A legal hold with `then: "delete"` no longer deletes rows that another purpose still needs** when it was a withdrawal or an objection that started it: only the fields no purpose needs are erased.
+
+### Upgrading from 0.8.x
+
+Most apps need no change, and there's no database migration.
+
+- **Erasure already scheduled is checked too.** After upgrading, `retention.run()` cancels a withdrawal's task if the person has consented again since. Data already erased stays erased.
+- **`audit --schema` errors on `NOT NULL` columns** may now have a better answer: `erase: "rows"` on the table.
+- **TypeScript:** `TaskKind` adds `"delete-files"`, so an exhaustive `switch` needs the new case. `Labels` for the React and React Native screens adds `fileCount`, which you need only if you pass a complete `Labels` object. The `labels` prop still takes only the ones you change.
+- **Upgrade every server before adding `files`.** Servers on 0.8 share the task list but can't carry out `delete-files` tasks.
 
 ## 0.8.0
 
