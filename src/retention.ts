@@ -29,7 +29,7 @@ export interface RunReport {
   done: ErasureTask[];
   failed: ErasureTask[];
   manual: ErasureTask[];
-  /** Tasks cancelled instead of run, e.g. inactivity erasure for someone who has come back. Only when there were any. */
+  /** Tasks cancelled instead of run: the person has come back or consented again. Only when there were any. */
   cancelled?: ErasureTask[];
 }
 
@@ -104,6 +104,37 @@ export function tasksFromPlan(config: DpdpConfig<string>, plan: ErasurePlan, now
   return tasks;
 }
 
+/**
+ * What is left to do of a task scheduled by a withdrawal or an objection, now that the `remaining`
+ * purposes apply to the person. Erasure is often due a year later (Rule 8(3)), and by then they may
+ * have consented again: data a remaining purpose needs must stay. Returns the task itself when it
+ * stands, a smaller one when only part of it does, or undefined when nothing is left.
+ */
+export function stillDue(config: DpdpConfig<string>, task: ErasureTask, remaining: ReadonlySet<string>): ErasureTask | undefined {
+  if (task.reason !== "withdrawal" && task.reason !== "objection") return task;
+  const applies = (p: string) => remaining.has(p);
+
+  if (task.kind === "processor-stop" || task.kind === "processor-erase") {
+    const ended = (task.purposes ?? []).filter((p) => !applies(p));
+    if (ended.length === 0) return undefined;
+    // The processor holds the data for a purpose that applies: it was told to stop the others, not to erase.
+    if (task.kind === "processor-erase" && config.processors?.[task.processor ?? ""]?.purposes.some(applies)) return undefined;
+    return ended.length === task.purposes?.length ? task : { ...task, purposes: ended };
+  }
+
+  const def = config.data[task.table ?? ""];
+  if (!def) return task; // running it reports that the table left the data map
+  const planned = task.kind === "delete-rows" ? Object.keys(def.fields) : (task.fields ?? []);
+  const fields = planned.filter((f) => !def.fields[f]?.purposes.some(applies));
+  if (fields.length === planned.length) return task;
+  if (fields.length === 0) return undefined;
+  // Part of the row is needed again, so the row stays and only the other fields go.
+  return { ...task, kind: "erase-fields", fields };
+}
+
+/** The note on a task cancelled because its data is needed again. */
+export const NEEDED_AGAIN = "The purpose applies again";
+
 export interface RunInput {
   config: DpdpConfig<string>;
   store: TaskStore;
@@ -113,6 +144,8 @@ export interface RunInput {
   limit: number;
   /** A reason not to run this task, which then becomes `cancelled` with it as the note. */
   veto?: (task: ErasureTask) => Promise<string | undefined>;
+  /** The purposes that apply to a person now, to check withdrawal and objection tasks against. */
+  remaining: (subjectId: string) => Promise<ReadonlySet<string>>;
 }
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -141,11 +174,17 @@ async function carryOut(task: ErasureTask, input: RunInput): Promise<{ affected?
 export async function runDueTasks(input: RunInput): Promise<RunReport> {
   const when = { now: input.now, staleBefore: addMs(input.now, -STALE_AFTER_MS), maxAttempts: MAX_ATTEMPTS };
   const report: RunReport = { done: [], failed: [], manual: [] };
-  for (const task of await input.store.dueTasks({ ...when, limit: input.limit })) {
-    if (!(await input.store.claimTask({ id: task.id, ...when }))) continue;
-    const attempts = task.attempts + 1;
+  for (const listed of await input.store.dueTasks({ ...when, limit: input.limit })) {
+    if (!(await input.store.claimTask({ id: listed.id, ...when }))) continue;
+    const attempts = listed.attempts + 1;
+    let task = listed;
     try {
-      const veto = await input.veto?.(task);
+      let veto = await input.veto?.(task);
+      if (veto === undefined && (task.reason === "withdrawal" || task.reason === "objection")) {
+        const left = stillDue(input.config, task, await input.remaining(task.subjectId));
+        if (left) task = left;
+        else veto = NEEDED_AGAIN;
+      }
       if (veto !== undefined) {
         const { claimedAt: _, ...rest } = task;
         const cancelled: ErasureTask = { ...rest, status: "cancelled", note: veto };

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Consenting again stops the erasure an earlier withdrawal scheduled.** Erasure waits for `minimumRetention`, often a year (Rule 8(3)). If the person consented again in that time, 0.8 and earlier still erased their data when the date came, and called the processor's `erase` hook. Now `consent.grant()` cancels those tasks, and `retention.run()` checks each withdrawal and objection task against the purposes that apply when it runs, so tasks already in your database are covered too. A later withdrawal counts its own period. The `consent.granted` event adds `cancelled`.
+- **A legal hold with `then: "delete"` no longer deletes rows that another purpose still needs** when it was a withdrawal or an objection that started it: only the fields no purpose needs are erased.
+
 ## 0.8.0
 
 **Supabase and plain SQL, and adults-only services.** `audit --schema` and `init` read `.sql` files, such as a Supabase migrations folder, so apps without an ORM get the same schema checks and starter config, and a new [Supabase guide](https://dpdp-kit.js.org/docs/supabase/) covers `auth.users`, Storage and the Data API. `adultsOnly` is for services that turn away anyone under 18. The docs were checked against the Gazette texts of the Act and the Rules. A 0.7 app that changes nothing keeps working, with one deliberate change: the warnings added in 0.7 now fail `--strict`, as 0.7 announced.

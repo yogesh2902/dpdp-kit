@@ -153,10 +153,11 @@ describe.skipIf(!url)("real Prisma on a real Postgres server", () => {
     t += 366 * DAY;
     const reports = await Promise.all([dpdp.retention.run(), dpdp.retention.run(), dpdp.retention.run()]);
     expect(reports.flatMap((r) => r.failed)).toEqual([]);
-    // 3 tasks here, and 3 from the withdrawals in the chain test above: each run exactly once.
-    const done = reports.flatMap((r) => r.done).map((task) => task.id);
-    expect(done).toHaveLength(6);
-    expect(new Set(done).size).toBe(6);
+    // One task per person, each run exactly once. The 3 from the chain test above don't run: person 1
+    // consented again here, so only their latest withdrawal counts.
+    const done = reports.flatMap((r) => r.done);
+    expect(done.map((task) => task.subjectId).sort()).toEqual(["1", "2", "3"]);
+    expect((await dpdp.retention.tasks({ subjectId: "1" })).map((task) => task.status).sort()).toEqual(["cancelled", "cancelled", "cancelled", "done"]);
     const rows = await prisma.$queryRawUnsafe(`SELECT id, email_address, nickname, tier::text AS tier, city FROM members WHERE id <= 4 ORDER BY id`);
     expect(rows).toEqual([
       { id: 1, email_address: "erased-1@invalid", nickname: "[erased]", tier: "BASIC", city: "Pune" },

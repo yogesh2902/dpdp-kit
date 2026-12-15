@@ -81,7 +81,7 @@ import {
   type RightsRequest,
   type TaskFilter,
 } from "./records.js";
-import { type ProcessorHooks, type RunReport, runDueTasks, type TaskOptions, tasksFromPlan } from "./retention.js";
+import { NEEDED_AGAIN, type ProcessorHooks, type RunReport, runDueTasks, stillDue, type TaskOptions, tasksFromPlan } from "./retention.js";
 import { type AccessSummary, type Acknowledgement, acknowledgement, buildAccessSummary, dueAt, type RightsInfo, rightsInfo } from "./rights.js";
 import {
   type ConsentAction,
@@ -143,7 +143,8 @@ export interface AccessOptions {
 
 /** What each event carries. Events fire after the change is saved. */
 export interface DpdpEvents {
-  "consent.granted": { event: ConsentEvent };
+  /** `cancelled`: erasure an earlier withdrawal had scheduled for data that is needed again. */
+  "consent.granted": { event: ConsentEvent; cancelled: ErasureTask[] };
   "consent.withdrawn": { event: ConsentEvent; erasure: ErasurePlan; tasks: ErasureTask[] };
   "consent.objected": { event: ConsentEvent; erasure: ErasurePlan; tasks: ErasureTask[] };
   "consent.objection-lifted": { event: ConsentEvent; cancelled: ErasureTask[]; tasks: ErasureTask[] };
@@ -742,6 +743,26 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
     return tasks;
   }
 
+  /**
+   * After a grant: cancel erasure an earlier withdrawal or objection scheduled for data that is
+   * needed again, so a later withdrawal starts its own retention period (Rule 8(3)).
+   */
+  async function cancelNeededAgain(subjectId: string): Promise<ErasureTask[]> {
+    if (!isDpdpStore(store)) return [];
+    const open = (await store.listTasks({ subjectId })).filter((t) => t.status === "pending" || t.status === "failed" || t.status === "manual");
+    if (open.length === 0) return [];
+    const remaining = new Set(remainingFrom(await store.events(subjectId)));
+    const cancelled: ErasureTask[] = [];
+    for (const task of open) {
+      const left = stillDue(config, task, remaining);
+      if (left === task) continue;
+      const next: ErasureTask = left ?? { ...task, status: "cancelled", note: NEEDED_AGAIN };
+      await store.updateTask(next);
+      if (!left) cancelled.push(next);
+    }
+    return cancelled;
+  }
+
   // Inactivity erasure (Rule 8(1)–(2)). The subject table is touched only when config.inactivity is set.
   /**
    * Rule 8(1): once inactivity erasure is scheduled, the consents it ends stop counting. Recorded as
@@ -1033,7 +1054,8 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
         const event = await append(subjectId, "grant", list, withNotice);
         // Activity counts once the action is accepted: a refused grant isn't approaching you.
         await touch(subjectId, meta?.guardian);
-        emit("consent.granted", { event });
+        const cancelled = await cancelNeededAgain(subjectId);
+        emit("consent.granted", { event, cancelled });
         return event;
       },
 
@@ -1193,6 +1215,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
       async run(input = {}) {
         const report = await runDueTasks({
           ...(config.inactivity ? { veto: inactive.vetoTask } : {}),
+          remaining: async (subjectId) => new Set(remainingFrom(await store.events(subjectId))),
           config,
           store: fullStore("The retention runner"),
           data: options.data,
