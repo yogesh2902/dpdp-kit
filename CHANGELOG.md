@@ -5,6 +5,9 @@
 ### Added
 
 - **`erase: "rows"` on a table deletes the person's rows when no purpose is left for them**, after a withdrawal, an objection or inactivity too. It's for tables whose rows mean nothing without the person, such as ratings, blocks or push tokens, and their `NOT NULL` columns then need no `erase` value. While a purpose still needs a field, the row stays and only the other fields are erased. `audit --schema` follows the same rule, and suggests the setting where a `NOT NULL` column would fail. The evidence report says which tables have it. The default, `"fields"`, is what 0.8 did. [Docs](https://dpdp-kit.js.org/docs/erasure/#delete-whole-rows).
+- **Files in storage are erased with the person's data.** List people's folders in Supabase Storage or S3 under `files` in the config, and pass `files: supabaseFiles(client)` (`dpdp-kit/supabase`) or `files: s3Files(client)` (`dpdp-kit/s3`) to `createDpdp`. They're deleted when no purpose is left, with the same waits, legal holds and re-consent checks as rows, and in S3 every version goes, not only the latest. The notice, access summaries, the privacy centre, the access log, breach records and the evidence report show them too. The audit refuses a path that could match another person's files. [Docs](https://dpdp-kit.js.org/docs/files/).
+- **The runtime works in Supabase Edge Functions and Deno.** CI runs the built package in Supabase's Edge Runtime. Before, it didn't load there: the build dropped the `node:` prefix from imports, and events and `dpdp-kit/protect` used globals that only Node.js has. The [Supabase guide](https://dpdp-kit.js.org/docs/supabase/#8-edge-functions) has a function for the daily upkeep.
+- The privacy centre's labels add `fileCount`, for `<MyData>`.
 
 ### Fixed
 

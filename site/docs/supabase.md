@@ -5,7 +5,7 @@ description: Map a Supabase project's personal data, check it in CI, and what to
 
 > New in 0.8.
 
-dpdp-kit reads a Supabase project's SQL, so you get the data map, the audit and the evidence report without an ORM. Start with the checks; they need no server. Add the runtime (consent records, rights requests, erasure) when you have a Node.js server, or a scheduled job, that can reach your database.
+dpdp-kit reads a Supabase project's SQL, so you get the data map, the audit and the evidence report without an ORM. Start with the checks; they need no server. Add the runtime (consent records, rights requests, erasure) when you have a server, a scheduled job or an Edge Function that can reach your database.
 
 ## 1. A first config from your migrations
 
@@ -101,44 +101,35 @@ The audit can't check that this is true. See [Security safeguards](../security/#
 
 ## 6. Files in Storage
 
-Deleting a row, including a person's row in `auth.users`, doesn't delete their files in Supabase Storage. Profile pictures, uploads and receipts stay in the bucket unless you remove them through the Storage API. A common layout keeps each person's files in a folder named after their user id, which makes them easy to find.
-
-With the dpdp-kit runtime, add Storage as a processor and give it an `erase` hook. The [retention runner](../erasure/#carrying-it-out) calls it when the person's data is due for erasure:
+Deleting a row, including a person's row in `auth.users`, doesn't delete their files in Supabase Storage. Profile pictures, uploads and receipts stay in the bucket unless you remove them through the Storage API. A common layout keeps each person's files in a folder named after their user id. List those folders in the config:
 
 ```ts
-// config: processors.supabase_storage = { purposes: ["account"], description: "Profile pictures and uploads" }
+files: {
+  uploads: { bucket: "uploads", path: "{subjectId}/", category: "content", label: "Photos you upload", purposes: ["account"] },
+},
+```
+
+With the dpdp-kit runtime, pass `supabaseFiles()` a client made with the service role key, and the [retention runner](../erasure/#carrying-it-out) deletes the files when the person's data is due for erasure. New in 0.9:
+
+```ts
 import { createClient } from "@supabase/supabase-js";
+import { supabaseFiles } from "dpdp-kit/supabase";
 
 const admin = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
-const bucket = admin.storage.from("uploads");
 
 export const dpdp = createDpdp({
   config,
   store: postgresStore(query),
   data: postgresData(query),
-  processors: {
-    supabase_storage: {
-      // Every file in the person's folder, 100 at a time. Nested folders need their own pass.
-      erase: async ({ subjectId }) => {
-        for (;;) {
-          const { data, error } = await bucket.list(subjectId, { limit: 100 });
-          if (error) throw error;
-          const files = data.filter((f) => f.id !== null); // a nested folder is listed with no id
-          if (files.length === 0) return;
-          const { error: removeError } = await bucket.remove(files.map((f) => `${subjectId}/${f.name}`));
-          if (removeError) throw removeError;
-        }
-      },
-    },
-  },
+  files: supabaseFiles(admin),
 });
 ```
 
-Without the runtime, delete the files yourself before you delete the account, the same way: list the folder and remove what's in it.
+Without the runtime, delete the files yourself before you delete the account: list the person's folder and remove what's in it, nested folders too. See [Files in storage](../files/).
 
 ## 7. The runtime on Supabase Postgres
 
-The runtime runs in Node.js and talks to your database over a Postgres connection, with `dpdp-kit/postgres` and any Postgres client:
+The runtime talks to your database over a Postgres connection, with `dpdp-kit/postgres` and any Postgres client. On a Node.js server:
 
 ```ts
 import pg from "pg";
@@ -178,7 +169,43 @@ revoke all on public.dpdp_consent_events, public.dpdp_requests, public.dpdp_eras
 
 With no policies, only your server's connection can read and write them. dpdp-kit's own tables are never checked by `audit --schema`.
 
-**Edge Functions** run on Deno. dpdp-kit is tested on Node.js only, so run the runtime on a Node.js server or a scheduled job for now.
+## 8. Edge Functions
+
+New in 0.9, the runtime works in Edge Functions too. CI runs the built package in Supabase's Edge Runtime on every change: consent, withdrawal, rights, erasure of rows and files, and encryption.
+
+Keep the config where the functions can import it, such as `supabase/functions/_shared/dpdp.config.ts`, and run the checks with `--config supabase/functions/_shared/dpdp.config.ts`. Map the package name in the function's `deno.json`:
+
+```json
+{ "imports": { "dpdp-kit": "npm:dpdp-kit@^0.9", "dpdp-kit/": "npm:/dpdp-kit@^0.9/" } }
+```
+
+A function for the [daily upkeep](../daily/), to call from Supabase Cron:
+
+```ts
+// supabase/functions/dpdp-daily/index.ts
+import pg from "npm:pg@8";
+import { createClient } from "npm:@supabase/supabase-js@2";
+import { createDpdp } from "dpdp-kit";
+import { postgresData, postgresStore } from "dpdp-kit/postgres";
+import { supabaseFiles } from "dpdp-kit/supabase";
+import config from "../_shared/dpdp.config.ts";
+
+const pool = new pg.Pool({ connectionString: Deno.env.get("SUPABASE_DB_URL"), max: 2 });
+const query = async (text: string, params: readonly unknown[]) => (await pool.query(text, [...params])).rows;
+const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+
+const dpdp = createDpdp({ config, store: postgresStore(query), data: postgresData(query), files: supabaseFiles(admin) });
+const secret = Deno.env.get("DPDP_DAILY_SECRET");
+
+Deno.serve(async (req) => {
+  // The anon key is public, so a valid Supabase token isn't enough to run this.
+  if (!secret || req.headers.get("x-daily-secret") !== secret) return new Response("Forbidden", { status: 403 });
+  const { retention, errors } = await dpdp.daily();
+  return Response.json({ done: retention?.done.length, failed: retention?.failed.length, errors: errors.map((e) => e.step) });
+});
+```
+
+Functions have a time limit. If one stops partway, a later run picks up the tasks it didn't finish.
 
 ## Adults-only apps
 

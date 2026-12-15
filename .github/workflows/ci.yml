@@ -132,6 +132,18 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: scripts/test-servers.sh storage
 
+  edge:
+    name: Supabase Edge Runtime and Deno
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - run: scripts/test-servers.sh edge
+
   examples:
     name: Example apps, a year-long customer journey
     needs: check
