@@ -634,7 +634,9 @@ Section 6(10) puts the burden on you: if consent is questioned in a proceeding, 
 | **v0.5.0** | **Notices** that meet Rule 3, built from the config and saved as proof; **objections** to a Section 7(a) use; rights requests completed (corrections, identity checks, nominees, acknowledgements); **cross-border transfers** (Section 16); an **HTTP API** for Express, Hono and Next.js; the **evidence report**; npm releases with provenance |
 | **v0.6.0** | A ready-made **consent screen and privacy centre** for React, Next.js and React Native (`dpdp-kit/react`, `dpdp-kit/react-native`) on a typed `dpdp-kit/client`; **SQLite and MySQL** stores and data access; Next.js and Expo example apps |
 | **v0.7.0** | **`dpdp-kit init`** writes a starter config from your schema; **children's data** (Section 9, Rules 10–12): guardian consent checked by your own `verifyGuardian()`, no tracking or targeted advertising, age and guardian screens for React and React Native; **inactivity erasure** (Rule 8(1)–(2), Third Schedule) with the 48-hour warning; a `dpdp_subjects` table for per-person status |
-| later | Erasure beyond SQL (files, caches, search indexes), Consent Manager interop (Sections 6(7)–6(9), Rule 4) |
+| **v0.8.0** | **Supabase and plain SQL**: `audit --schema` and `init` read `.sql` files, and a [Supabase guide](https://dpdp-kit.js.org/docs/supabase/); **`adultsOnly`** for services that refuse anyone under 18; docs checked against the Gazette texts |
+| **v0.9.0** | **Files in Supabase Storage and S3** erased with the person's data; **`erase: "rows"`** for tables whose rows mean nothing without the person; consenting again stops an earlier erasure; the runtime in **Supabase Edge Functions** and Deno |
+| later | Erasure in caches, search indexes and logs, Consent Manager interop (Sections 6(7)–6(9), Rule 4) |
 
 ## When the Rules apply
 
