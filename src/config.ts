@@ -193,6 +193,19 @@ export interface TableDef<P extends string = string> {
   /** Column that holds the person's id. */
   subject: string;
   fields: Record<string, PersonalField<P>>;
+  /**
+   * What goes when no purpose is left for any field here. Default `"fields"`.
+   * - `"fields"`: the fields are erased, each as its own `erase` says, and the rows stay. Rows are
+   *   deleted only with the account, or on an erasure request.
+   * - `"rows"`: the person's rows are deleted, whatever ended the last purpose: a withdrawal, an
+   *   objection or inactivity too. For tables whose rows mean nothing without the person, such as
+   *   ratings, blocks or push tokens. Columns not in the data map go with the row, and so does
+   *   whatever references it with `ON DELETE CASCADE`.
+   *
+   * While a purpose still needs a field here, the row stays and only the other fields are erased.
+   * A `legalHold` comes first: its `then` decides what happens when it ends.
+   */
+  erase?: "fields" | "rows";
   legalHold?: LegalHold;
 }
 

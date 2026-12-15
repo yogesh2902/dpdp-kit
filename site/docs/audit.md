@@ -78,7 +78,7 @@ It checks both directions:
 
 - **New personal columns nobody mapped.** Columns are recognised by name: phone and email, Aadhaar, PAN, passport and voter ID, date of birth, names, addresses and PIN codes, UPI, IFSC and bank details, IP addresses and device IDs, health, biometric and location data. Clear cases are errors. Columns that are personal only sometimes, like `name`, `gender` or `city`, or anything named for a company or branch, are warnings.
 - **A data map that points at nothing.** Tables or columns that were renamed or dropped.
-- **Erase settings a column can't take.** Erasing a `NOT NULL` column to null, or writing text into a number column. See [Erasure](../erasure/).
+- **Erase settings a column can't take.** Erasing a `NOT NULL` column to null, or writing text into a number column. If the whole row should go instead, set [`erase: "rows"`](../erasure/#delete-whole-rows) on the table. See [Erasure](../erasure/).
 - **Foreign keys that break a legal hold.** Account deletion deletes the person's rows but keeps held ones, like invoices kept for GST. A foreign key from the held table to the users table defeats that:
   - `ON DELETE CASCADE` deletes the invoices with the account (an error).
   - `SET NULL` on the subject column loses whose invoices they are (an error).

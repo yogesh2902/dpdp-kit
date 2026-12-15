@@ -275,7 +275,7 @@ const report = await dpdp.retention.run();   // { done, failed, manual }
 |---|---|---|
 | `processor-stop` | straight away | calls the processor's `stop` hook (Section 6(6)) |
 | `erase-fields` | after `minimumRetention` (and `afterWithdrawal`) | sets the fields to `NULL` in the person's rows |
-| `delete-rows` | after `minimumRetention` | deletes the person's rows (account deletion) |
+| `delete-rows` | after `minimumRetention` (and `afterWithdrawal`) | deletes the person's rows: account deletion, or a table with `erase: "rows"` |
 | held table | after the legal hold (`keep`) | then anonymises (`NULL`s) or deletes, as `then` says |
 | `processor-erase` | after `minimumRetention` | calls the processor's `erase` hook (Section 8(7)(b)) |
 
@@ -294,6 +294,8 @@ fields: {
 ```
 
 The replacement must not identify the person: use their internal id, never a hash of their data. `dpdp-kit audit --schema` checks each setting against your columns (a `NOT NULL` column erased to `NULL`, or text into a number column), so a mistake fails CI now instead of the erasure a year from now.
+
+For a table whose rows mean nothing without the person, such as ratings, blocks or push tokens, set `erase: "rows"` on the table: the person's rows are deleted when no purpose is left for them, and `NOT NULL` columns need no replacement. See [Erasure](https://dpdp-kit.js.org/docs/erasure/#delete-whole-rows).
 
 ## 5. Rights requests
 

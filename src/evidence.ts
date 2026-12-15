@@ -84,6 +84,8 @@ export interface EvidenceReport {
     key: string;
     table: string;
     fields: Array<{ field: string; category: string; purposes: string[]; protect?: string }>;
+    /** The person's rows are deleted when no purpose is left. */
+    erase?: "rows";
     legalHold?: LegalHold;
   }>;
   processors: Array<{ name: string; purposes: string[]; contract?: string; countries?: string[]; foreignState?: boolean }>;
@@ -128,6 +130,7 @@ export function staticEvidence(config: DpdpConfig<string>, generatedAt = new Dat
       key,
       table: t.table,
       fields: Object.entries(t.fields).map(([field, f]) => ({ field, category: f.category, purposes: [...f.purposes], ...(f.protect ? { protect: f.protect } : {}) })),
+      ...(t.erase === "rows" && !t.legalHold ? { erase: "rows" as const } : {}),
       ...(t.legalHold ? { legalHold: { ...t.legalHold } } : {}),
     })),
     processors: Object.entries(config.processors ?? {}).map(([name, p]) => ({
@@ -260,7 +263,7 @@ export function formatEvidence(r: EvidenceReport): string {
     r.data
       .map(
         (t) =>
-          `**${t.key}** (\`${t.table}\`)${t.legalHold ? `: kept ${t.legalHold.keep} for ${t.legalHold.reason}, then ${t.legalHold.then === "delete" ? "deleted" : "anonymised"}` : ""}\n\n` +
+          `**${t.key}** (\`${t.table}\`)${t.legalHold ? `: kept ${t.legalHold.keep} for ${t.legalHold.reason}, then ${t.legalHold.then === "delete" ? "deleted" : "anonymised"}` : t.erase === "rows" ? ": rows deleted when no purpose needs them" : ""}\n\n` +
           table(["Field", "Category", "Purposes", "Protection"], t.fields.map((f) => [f.field, f.category, f.purposes.join(", "), f.protect ?? ""])),
       )
       .join("\n\n") + (r.minimumRetention ? `\n\nMinimum retention (Rule 8(3)): ${r.minimumRetention}.` : ""),

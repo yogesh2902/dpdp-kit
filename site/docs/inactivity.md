@@ -112,7 +112,7 @@ The notice comes in English: translate it into each person's language before sen
 [`daily()`](../daily/) does the rest. Once a person's period has ended and 48 hours have passed since their warning, it schedules erasure:
 
 - the fields of every purpose except those in `keep`
-- fields only, never whole rows, so the account itself stays
+- fields, not whole rows, so the account itself stays, except in tables with [`erase: "rows"`](../erasure/#delete-whole-rows)
 - due at once: the year of `minimumRetention` (Rule 8(3)) counts from the last activity, which was years ago
 - legal holds still apply, as for any erasure
 - processors are told to stop and erase, through their [hooks](../erasure/#processor-hooks)

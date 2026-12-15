@@ -46,7 +46,7 @@ const report = await dpdp.retention.run();   // { done, failed, manual }
 |---|---|---|
 | `processor-stop` | straight away | calls the processor's `stop` hook (Section 6(6)) |
 | `erase-fields` | after `minimumRetention` (and `afterWithdrawal`) | sets the fields to `NULL` in the person's rows |
-| `delete-rows` | after `minimumRetention` | deletes the person's rows (account deletion) |
+| `delete-rows` | after `minimumRetention` (and `afterWithdrawal`) | deletes the person's rows: account deletion, or a table with `erase: "rows"` |
 | held table | after the legal hold (`keep`) | then anonymises (`NULL`s) or deletes, as `then` says |
 | `processor-erase` | after `minimumRetention` | calls the processor's `erase` hook (Section 8(7)(b)) |
 
@@ -68,6 +68,28 @@ fields: {
 ```
 
 The replacement must not identify the person: use their internal id, never a hash of their data. `dpdp-kit audit --schema` checks each setting against your columns (a `NOT NULL` column erased to `NULL`, or text into a number column), so a mistake fails CI now instead of the erasure a year from now.
+
+## Delete whole rows
+
+By default, a withdrawal, an objection or inactivity erases fields and keeps the rows; only an account deletion or an erasure request deletes rows. Some rows mean nothing without the person, though: a rating with no stars, a block with nobody blocked, a push token set to `NULL`. New in 0.9, say so on the table:
+
+```ts
+ratings: {
+  table: "ratings",
+  subject: "user_id",
+  erase: "rows",
+  fields: {
+    stars:  { category: "behavioural", purposes: ["reviews"] }, // NOT NULL is fine: the row goes
+    review: { category: "content", purposes: ["reviews"] },
+  },
+},
+```
+
+- **The rows go when no purpose is left** for any field in the table, whatever ended the last one. They wait for `minimumRetention` and `afterWithdrawal`, like any erasure.
+- **While a purpose still needs a field, the row stays** and only the other fields are erased, each as its own `erase` says. `audit --schema` works out which fields that can happen to, and checks only those against `NOT NULL`.
+- **The whole row goes**, with the columns that aren't in the data map. Don't use it for rows you need without the person, such as orders you count.
+- **Check what references the table.** `ON DELETE CASCADE` deletes those rows too, and they may be other people's: deleting a poll deletes the votes in it.
+- **A `legalHold` comes first**: the rows are held, and `then` says what happens after.
 
 ## Processor hooks
 

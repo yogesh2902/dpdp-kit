@@ -307,3 +307,56 @@ describe.each(backends)("breach records on Postgres (PGlite): $name", (backend) 
     expect(await dpdp.access.list({ actor: "support:ravi" })).toHaveLength(1210);
   });
 });
+
+describe.each(backends)('erase: "rows" on Postgres (PGlite): $name', (backend) => {
+  const client = new PGlite();
+  let t = Date.parse("2026-01-01T00:00:00.000Z");
+  const signups = pgTable("signups", { id: text("id").primaryKey(), userId: text("user_id"), email: text("email"), phone: text("phone") });
+  const rowsConfig = defineConfig({
+    fiduciary: { name: "Acme", grievanceUrl: "/g" },
+    purposes: {
+      launch: { basis: "consent", retain: { afterWithdrawal: "0d" } },
+      whatsapp: { basis: "consent", retain: { afterWithdrawal: "0d" } },
+    },
+    data: {
+      signups: {
+        table: "signups",
+        subject: "userId",
+        erase: "rows",
+        fields: { email: { category: "contact", purposes: ["launch"], erase: "redact" }, phone: { category: "contact", purposes: ["whatsapp"] } },
+      },
+    },
+    minimumRetention: "1y",
+  });
+  const dpdp = createDpdp({ config: rowsConfig, store: backend.store(client), data: backend.data(client, { signups }), now: () => new Date(t) });
+
+  beforeAll(async () => {
+    await client.exec(DPDP_DDL);
+    await client.exec(`
+      CREATE TABLE signups (id text PRIMARY KEY, user_id text NOT NULL, email text NOT NULL, phone text);
+      INSERT INTO signups VALUES ('s1', 'a', 'a@example.com', '1'), ('s2', 'b', 'b@example.com', '2'), ('s3', 'c', 'c@example.com', '3');
+    `);
+  });
+  afterAll(async () => {
+    await client.close();
+  });
+
+  it("deletes the rows, or only fields for someone who consented to part of it again", async () => {
+    for (const id of ["a", "b"]) {
+      await dpdp.consent.grant(id, ["launch", "whatsapp"]);
+      await dpdp.consent.withdraw(id, ["launch", "whatsapp"]);
+    }
+    await dpdp.consent.grant("b", ["whatsapp"]);
+    expect((await dpdp.retention.tasks({ status: "pending" })).map((x) => [x.subjectId, x.kind, x.fields]).sort()).toEqual([
+      ["a", "delete-rows", undefined],
+      ["b", "erase-fields", ["email"]],
+    ]);
+    t += 366 * DAY;
+    const report = await dpdp.retention.run();
+    expect(report.failed).toEqual([]);
+    expect((await client.query("SELECT id, email, phone FROM signups ORDER BY id")).rows).toEqual([
+      { id: "s2", email: "[erased]", phone: "2" },
+      { id: "s3", email: "c@example.com", phone: "3" },
+    ]);
+  });
+});
