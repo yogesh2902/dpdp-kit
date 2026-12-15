@@ -1,5 +1,5 @@
 import type { Issue } from "./audit.js";
-import { type DpdpConfig, type EraseWith, REDACTED } from "./config.js";
+import { type DpdpConfig, type EraseWith, REDACTED, type TableDef } from "./config.js";
 import { peopleTables } from "./people.js";
 import { guessPersonal, type PersonalGuess } from "./personal.js";
 
@@ -111,17 +111,32 @@ export function eraseConflict(
 }
 
 /**
+ * Whether this field only ever goes together with its row: the table has `erase: "rows"`, and no
+ * other field has a purpose this one doesn't, which could keep the row after this field's purposes
+ * end. Its own erase setting is then never used. A legal hold has its own ending, so it doesn't count.
+ */
+function goesWithRow(def: TableDef, field: string): boolean {
+  if (def.erase !== "rows" || def.legalHold) return false;
+  const own = new Set(def.fields[field]?.purposes);
+  return Object.values(def.fields).every((f) => f.purposes.every((p) => own.has(p)));
+}
+
+/**
  * An erase setting that the column can't take fails only when the task runs, which is often a year
  * after the withdrawal (Rule 8(3)). Catch it now, from the schema.
  */
-function checkEraseAgainstColumn(erase: EraseWith | undefined, column: SchemaColumn, path: string, where: string, issues: Issue[]) {
+function checkEraseAgainstColumn(erase: EraseWith | undefined, column: SchemaColumn, path: string, where: string, rows: boolean, issues: Issue[]) {
   const conflict = eraseConflict(erase, column);
   if (conflict?.code === "erase-not-null") {
     issues.push({
       level: "error",
       code: "erase-not-null",
       path,
-      message: `${where} is NOT NULL, so erasing it to NULL will fail. Set erase: "redact" for text, or erase: { value: … } with something the column accepts.`,
+      message:
+        `${where} is NOT NULL, so erasing it to NULL will fail. Set erase: "redact" for text, or erase: { value: … } with something the column accepts. ` +
+        (rows
+          ? 'The table has erase: "rows", but another field in it has a purpose this one doesn\'t, so this field can be erased while the row stays.'
+          : 'If the whole row should go when its purposes end, set erase: "rows" on the table instead.'),
     });
   } else if (conflict?.code === "erase-type-mismatch") {
     issues.push({
@@ -200,7 +215,9 @@ export function checkSchema(config: DpdpConfig<string>, schema: Schema): Issue[]
       const column = table.columns.find((c) => matches(c, field));
       if (column) {
         list.push(column);
-        checkEraseAgainstColumn(fieldDef.erase, column, `data.${key}.fields.${field}.erase`, `${table.name}.${column.name}`, issues);
+        if (!goesWithRow(def, field)) {
+          checkEraseAgainstColumn(fieldDef.erase, column, `data.${key}.fields.${field}.erase`, `${table.name}.${column.name}`, def.erase === "rows" && !def.legalHold, issues);
+        }
       } else {
         issues.push({
           level: "error",

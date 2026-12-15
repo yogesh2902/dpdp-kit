@@ -251,6 +251,14 @@ export function audit(config: DpdpConfig<string>): Issue[] {
     for (const [field, def] of fields) {
       checkPurposeList(def.purposes, known, used, `${path}.fields.${field}`, issues);
     }
+    if (table.erase !== undefined && table.erase !== "fields" && table.erase !== "rows") {
+      issues.push({
+        level: "error",
+        code: "invalid-erase",
+        path: `${path}.erase`,
+        message: `${JSON.stringify(table.erase)} isn't a table setting. Use "rows" to delete the person's rows, or "fields" (the default) to erase fields and keep the rows. "redact" and { value } go on a field.`,
+      });
+    }
     if (table.legalHold && !isDuration(table.legalHold.keep)) {
       issues.push({
         level: "error",

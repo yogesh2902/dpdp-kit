@@ -3,8 +3,8 @@ import { type Duration, maxDuration } from "./duration.js";
 
 /**
  * Why erasure is happening. An `"erasure-request"` (Section 12(3)) is handled like an account
- * deletion, minus any purposes still needed. `"inactivity"` (Rule 8(1)) erases fields, never rows,
- * and keeps the purposes in `inactivity.keep`.
+ * deletion, minus any purposes still needed. `"inactivity"` (Rule 8(1)) keeps the purposes in
+ * `inactivity.keep`. It, a withdrawal and an objection delete rows only in tables with `erase: "rows"`.
  */
 export type ErasureReason = "withdrawal" | "objection" | "account-deletion" | "erasure-request" | "inactivity";
 
@@ -28,7 +28,8 @@ export interface TablePlan {
   table: string;
   subject: string;
   /**
-   * - `delete-rows`: delete this person's rows (account deletion, every field erasable).
+   * - `delete-rows`: delete this person's rows (account deletion with every field erasable, or no
+   *   purpose left in a table with `erase: "rows"`).
    * - `erase-fields`: null out or anonymise the fields marked `erase`.
    * - `hold`: keep the rows until the legal hold ends, then apply `hold.then`.
    * - `keep`: nothing to do.
@@ -116,9 +117,13 @@ export function planErasure(config: DpdpConfig<string>, input: PlanInput): Erasu
 
     const allFieldsGo =
       fields.length === Object.keys(table.fields).length && fields.every((f) => f.action !== "keep");
+    // With `erase: "rows"`, the row goes once no purpose that applies needs any field in it. A field whose
+    // purposes ended earlier, or never began, doesn't hold it back.
+    const rowsGo = table.erase === "rows" && !Object.values(table.fields).some((def) => def.purposes.some((p) => remaining.has(p)));
     let action: TablePlan["action"];
     if (fields.some((f) => f.action === "hold")) action = "hold";
-    // A withdrawal, objection or inactivity ends some purposes, not the relationship: erase fields, never whole rows.
+    else if (rowsGo) action = "delete-rows";
+    // Otherwise a withdrawal, objection or inactivity ends some purposes, not the relationship: erase fields, not rows.
     else if (!FIELDS_ONLY.has(input.reason) && allFieldsGo) action = "delete-rows";
     else if (fields.some((f) => f.action === "erase")) action = "erase-fields";
     else action = "keep";

@@ -231,6 +231,7 @@ function renderConfig(plan: InitPlan, options: InitOptions): string {
     ` * people make requests, and your security safeguards. See https://dpdp-kit.js.org/docs/config/`,
     ` *`,
     ` * erase: "redact" is for NOT NULL text columns: erasing writes "[erased]" instead of NULL.`,
+    ` * If a table's rows should go when their purposes end (ratings, say), set erase: "rows" on it.`,
     ` */`,
     `export default defineConfig({`,
     `  fiduciary: {`,

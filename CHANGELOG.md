@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **`erase: "rows"` on a table deletes the person's rows when no purpose is left for them**, after a withdrawal, an objection or inactivity too. It's for tables whose rows mean nothing without the person, such as ratings, blocks or push tokens, and their `NOT NULL` columns then need no `erase` value. While a purpose still needs a field, the row stays and only the other fields are erased. `audit --schema` follows the same rule, and suggests the setting where a `NOT NULL` column would fail. The evidence report says which tables have it. The default, `"fields"`, is what 0.8 did. [Docs](https://dpdp-kit.js.org/docs/erasure/#delete-whole-rows).
+
 ### Fixed
 
 - **Consenting again stops the erasure an earlier withdrawal scheduled.** Erasure waits for `minimumRetention`, often a year (Rule 8(3)). If the person consented again in that time, 0.8 and earlier still erased their data when the date came, and called the processor's `erase` hook. Now `consent.grant()` cancels those tasks, and `retention.run()` checks each withdrawal and objection task against the purposes that apply when it runs, so tasks already in your database are covered too. A later withdrawal counts its own period. The `consent.granted` event adds `cancelled`.
