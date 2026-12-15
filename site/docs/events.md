@@ -15,7 +15,7 @@ off(); // stop listening
 
 | Event | Fires when | Carries |
 |---|---|---|
-| `consent.granted` | `consent.grant()` saved | `{ event }` |
+| `consent.granted` | `consent.grant()` saved | `{ event, cancelled }`: `cancelled` is erasure from an earlier withdrawal that no longer applies |
 | `consent.withdrawn` | `consent.withdraw()` saved | `{ event, erasure, tasks }` |
 | `consent.objected` | `consent.object()` saved | `{ event, erasure, tasks }` |
 | `consent.objection-lifted` | `consent.liftObjection()` saved | `{ event, cancelled, tasks }` |

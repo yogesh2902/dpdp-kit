@@ -51,6 +51,7 @@ const report = await dpdp.retention.run();   // { done, failed, manual }
 | `processor-erase` | after `minimumRetention` | calls the processor's `erase` hook (Section 8(7)(b)) |
 
 - **Safe to run from several servers.** Each task is claimed atomically, so it runs once.
+- **Consenting again cancels it.** If someone withdraws consent and gives it again before the erasure is due, the tasks for data that's needed again are cancelled. The runner checks this once more just before it erases anything.
 - **Failures are retried**, up to 5 times. `lastError` keeps the database's message for developers, for example when a column is `NOT NULL`.
 - **A processor with no hook** gives a `manual` task. Handle it yourself (email their support), then `retention.markDone(taskId, "ticket 4411")`.
 - **The retention runner doesn't erase consent records.** Keep them for as long as you may need to prove consent (Section 6(10)). Rule 8(3) requires at least a year; how much longer is your decision, with your lawyer.
