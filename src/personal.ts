@@ -12,6 +12,8 @@ export interface PersonalGuess {
   confidence: Confidence;
   /** What matched, for the audit message, e.g. `"phone"`. */
   matched: string;
+  /** The version whose rule this is, for rules added after 0.8, so upgrading doesn't fail `--strict`. */
+  since?: string;
 }
 
 interface Rule {
@@ -19,12 +21,14 @@ interface Rule {
   tokens: readonly string[];
   category: Category;
   confidence: Confidence;
+  since?: string;
 }
 
-const rule = (spec: string, category: Category, confidence: Confidence = "strong"): Rule => ({
+const rule = (spec: string, category: Category, confidence: Confidence = "strong", since?: string): Rule => ({
   tokens: spec.split(" "),
   category,
   confidence,
+  ...(since ? { since } : {}),
 });
 
 /** Longer, more specific rules come first, so "ip address" wins over "address". */
@@ -106,6 +110,9 @@ const RULES: readonly Rule[] = [
   rule("lng", "location"),
   rule("gps", "location"),
   // weak: personal in a people table, not in a products table
+  rule("username", "identity", "weak", "0.9"), // weak: `smtp_username` is a setting
+  rule("user name", "identity", "weak"),
+  rule("nickname", "identity", "weak", "0.9"),
   rule("name", "identity", "weak"),
   rule("gender", "identity", "weak"),
   rule("age", "identity", "weak"),
@@ -196,6 +203,7 @@ export function guessPersonal(columnName: string): PersonalGuess | undefined {
         category: r.category,
         confidence: organisational ? "weak" : r.confidence,
         matched: r.tokens.join(" "),
+        ...(r.since ? { since: r.since } : {}),
       };
     }
   }

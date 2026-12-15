@@ -56,6 +56,7 @@ const report = await dpdp.retention.run();   // { done, failed, manual }
 - **Failures are retried**, up to 5 times. `lastError` keeps the database's message for developers, for example when a column is `NOT NULL`.
 - **A processor with no hook** gives a `manual` task. Handle it yourself (email their support), then `retention.markDone(taskId, "ticket 4411")`.
 - **The retention runner doesn't erase consent records.** Keep them for as long as you may need to prove consent (Section 6(10)). Rule 8(3) requires at least a year; how much longer is your decision, with your lawyer.
+- **The account goes last** (since 0.9.1). The person's rows in other tables are erased first, because deleting the account can clear whose rows those are (`ON DELETE SET NULL`). If one of those tables fails, the account waits while it's retried; after the fifth failure the account is deleted anyway, and the other task stays `failed` for you to handle.
 - **Held tables need to outlive the account.** Don't link a held table, like invoices, to the users table with a foreign key. `ON DELETE CASCADE` deletes the invoices with the account. `SET NULL` loses whose invoices they are. `RESTRICT` makes the deletion fail. Keep `user_id` as a plain, indexed column; `audit --schema` checks this for Drizzle, Prisma and SQL schemas.
 - **Data access** covers Postgres (Drizzle, Prisma, any client) and MongoDB.
 - **Erasure sets columns to `NULL` by default.** For a `NOT NULL` column, say what to write instead with the field's `erase` setting (below).
@@ -91,6 +92,27 @@ ratings: {
 - **The whole row goes**, with the columns that aren't in the data map. Don't use it for rows you need without the person, such as orders you count.
 - **Check what references the table.** `ON DELETE CASCADE` deletes those rows too, and they may be other people's: deleting a poll deletes the votes in it.
 - **A `legalHold` comes first**: the rows are held, and `then` says what happens after.
+
+## Rows two people share
+
+A game has two players, and a chat message has a sender and a receiver. Deleting an account deletes the rows whose `subject` is that person, so the other player would lose the game too. To keep the row and erase only the leaving person's part, map the table once per person, with a `legalHold` that ends at once and anonymises:
+
+```ts
+games_white: {
+  table: "games",
+  subject: "white_user_id",
+  fields: { white_name: { category: "identity", purposes: ["account"], erase: { value: "Deleted player" } } },
+  legalHold: { reason: "The opponent's history", keep: "0d", then: "anonymise" },
+},
+games_black: {
+  table: "games",
+  subject: "black_user_id",
+  fields: { black_name: { category: "identity", purposes: ["account"], erase: { value: "Deleted player" } } },
+  legalHold: { reason: "The opponent's history", keep: "0d", then: "anonymise" },
+},
+```
+
+It still waits for `minimumRetention`. The id columns keep the person's id unless the foreign key clears it, so use `ON DELETE SET NULL` on them.
 
 ## Processor hooks
 

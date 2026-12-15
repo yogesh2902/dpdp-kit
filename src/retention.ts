@@ -4,7 +4,8 @@ import type { DataAccess } from "./data-access.js";
 import { type Duration, durationMs, maxDuration } from "./duration.js";
 import type { ErasurePlan } from "./erasure.js";
 import { type FileAccess, personFolder } from "./files.js";
-import type { ErasureTask, TaskStore } from "./records.js";
+import { deletionRank } from "./people.js";
+import { type ErasureTask, isRunnable, type TaskStore } from "./records.js";
 
 /** What a processor hook is told. */
 export interface ProcessorHookInput {
@@ -192,12 +193,43 @@ async function carryOut(task: ErasureTask, input: RunInput): Promise<{ affected?
   return { affected: await input.data.eraseFields(def.table, def.subject, task.subjectId, fields, values) };
 }
 
-/** Carry out every due task once. Safe to run from several processes at the same time. */
+/** How late in a run this task goes: deleting the account's own rows comes last. See `deletionRank`. */
+function taskRank(config: DpdpConfig<string>, task: ErasureTask): number {
+  const def = task.kind === "delete-rows" ? config.data[task.table ?? ""] : undefined;
+  return def ? deletionRank(def) : 0;
+}
+
+/**
+ * Carry out every due task once. Safe to run from several processes at the same time.
+ *
+ * A person's account row goes after their rows in other tables: deleting it first can clear whose
+ * the others are (`ON DELETE SET NULL`), and they'd never be found. While one of those is still
+ * running elsewhere, or failed and will be retried, the account's task waits for a later run.
+ */
 export async function runDueTasks(input: RunInput): Promise<RunReport> {
   const when = { now: input.now, staleBefore: addMs(input.now, -STALE_AFTER_MS), maxAttempts: MAX_ATTEMPTS };
   const report: RunReport = { done: [], failed: [], manual: [] };
-  for (const listed of await input.store.dueTasks({ ...when, limit: input.limit })) {
-    if (!(await input.store.claimTask({ id: listed.id, ...when }))) continue;
+  const tried = new Set<string>();
+  const rank = (task: ErasureTask) => taskRank(input.config, task);
+
+  /** The person's other due table tasks that must finish before this one. */
+  const before = async (task: ErasureTask) =>
+    (await input.store.listTasks({ subjectId: task.subjectId })).filter(
+      (t) =>
+        (t.kind === "delete-rows" || t.kind === "erase-fields") &&
+        rank(t) < rank(task) &&
+        (isRunnable(t, when) || (t.status === "running" && (t.claimedAt ?? "") >= when.staleBefore)),
+    );
+
+  const run = async (listed: ErasureTask): Promise<void> => {
+    if (tried.has(listed.id)) return;
+    tried.add(listed.id);
+    if (rank(listed) > 0) {
+      // Normally none are left. When `limit` cut them off, do them now instead of holding up the account.
+      for (const t of (await before(listed)).sort((a, b) => rank(a) - rank(b))) if (isRunnable(t, when)) await run(t);
+      if ((await before(listed)).length > 0) return;
+    }
+    if (!(await input.store.claimTask({ id: listed.id, ...when }))) return;
     const attempts = listed.attempts + 1;
     let task = listed;
     try {
@@ -212,7 +244,7 @@ export async function runDueTasks(input: RunInput): Promise<RunReport> {
         const cancelled: ErasureTask = { ...rest, status: "cancelled", note: veto };
         await input.store.updateTask(cancelled);
         (report.cancelled ??= []).push(cancelled);
-        continue;
+        return;
       }
       const result = await carryOut(task, input);
       const { lastError: _, claimedAt: __, ...rest } = task;
@@ -233,6 +265,9 @@ export async function runDueTasks(input: RunInput): Promise<RunReport> {
       await input.store.updateTask(failed);
       report.failed.push(failed);
     }
-  }
+  };
+
+  const due = await input.store.dueTasks({ ...when, limit: input.limit });
+  for (const task of [...due].sort((a, b) => rank(a) - rank(b))) await run(task);
   return report;
 }

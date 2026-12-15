@@ -76,7 +76,7 @@ npx dpdp-kit audit --schema supabase/migrations    # plain SQL: a .sql file, or 
 
 It checks both directions:
 
-- **New personal columns nobody mapped.** Columns are recognised by name: phone and email, Aadhaar, PAN, passport and voter ID, date of birth, names, addresses and PIN codes, UPI, IFSC and bank details, IP addresses and device IDs, health, biometric and location data. Clear cases are errors. Columns that are personal only sometimes, like `name`, `gender` or `city`, or anything named for a company or branch, are warnings.
+- **New personal columns nobody mapped.** Columns are recognised by name: phone and email, Aadhaar, PAN, passport and voter ID, date of birth, names, addresses and PIN codes, UPI, IFSC and bank details, IP addresses and device IDs, health, biometric and location data. Clear cases are errors. Columns that are personal only sometimes, like `name`, `username` or `city`, or anything named for a company or branch, are warnings.
 - **A data map that points at nothing.** Tables or columns that were renamed or dropped.
 - **Erase settings a column can't take.** Erasing a `NOT NULL` column to null, or writing text into a number column. If the whole row should go instead, set [`erase: "rows"`](../erasure/#delete-whole-rows) on the table. See [Erasure](../erasure/).
 - **Foreign keys that break a legal hold.** Account deletion deletes the person's rows but keeps held ones, like invoices kept for GST. A foreign key from the held table to the users table defeats that:
@@ -85,6 +85,7 @@ It checks both directions:
   - `RESTRICT`, Prisma's default for a required relation, makes the deletion fail (a warning).
 
   Keep the link as a plain, indexed column instead.
+- **Rows that lose their link before they're erased** (since 0.9.1). With `SET NULL` on the subject column, deleting the account clears whose rows they are. dpdp-kit erases them first, but not when they wait longer than the account does (`afterWithdrawal`) or when it can't tell which table is the account (a warning).
 
 Columns that describe data rather than hold it, such as `email_verified_at`, `phone_confirmed` and `address_type`, are not flagged. New in 0.8, where the schema gives column types and foreign keys (SQL, Drizzle and Prisma, not Mongoose), two more kinds aren't flagged by their name alone:
 

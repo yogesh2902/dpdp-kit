@@ -79,6 +79,7 @@ export interface Issue {
     | "invalid-child-exemption"
     | "invalid-tracking"
     | "adults-only-note-missing"
+    | "erasure-link-lost"
     | "children-adults-only-conflict";
   /** Where in the config (`data.users.fields.phone`), or in the schema (`schema.users.phone`). */
   path: string;

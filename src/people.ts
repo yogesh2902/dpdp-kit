@@ -21,6 +21,21 @@ export function namedForPeople(name: string): boolean {
   return tokens.length > 0 && PEOPLE_WORDS.has(singular(tokens[tokens.length - 1]!));
 }
 
+/**
+ * When to delete a table's rows, next to the person's rows in other tables: higher goes later.
+ * Deleting the account first can clear the column that says whose the other rows are
+ * (`ON DELETE SET NULL`), and then they can't be found. So the rows a person's id belongs to
+ * (`users.id`, `players.player_id`) go last, since a row's own id can't be cleared, and other
+ * tables named for people (`customers.user_id`) just before them.
+ */
+export function deletionRank(def: { table: string; subject: string }): 0 | 1 | 2 {
+  const subject = tokenize(def.subject);
+  const table = tokenize(bare(def.table));
+  if (table.length > 0) table[table.length - 1] = singular(table[table.length - 1]!);
+  if (ID_COLUMNS.has(def.subject) || subject.join(" ") === [...table, "id"].join(" ")) return 2;
+  return namedForPeople(def.table) ? 1 : 0;
+}
+
 export const isPeopleTable = (table: SchemaTable) => tableNames(table).some(namedForPeople);
 
 /** A table's primary key columns, when the schema says which they are. */
