@@ -26,6 +26,7 @@
     "tsup.config.ts"
   ],
   "exclude": [
-    "test/action"
+    "test/action",
+    "test/edge"
   ]
 }

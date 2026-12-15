@@ -142,6 +142,9 @@ export interface AccessOptions {
   outOfPurpose?: "record" | "throw";
 }
 
+/** Run after the current call returns. Deno's Edge Runtime has no `setImmediate`. */
+const soon = (run: () => void) => void (typeof setImmediate === "function" ? setImmediate(run) : setTimeout(run, 0));
+
 /** What each event carries. Events fire after the change is saved. */
 export interface DpdpEvents {
   /** `cancelled`: erasure an earlier withdrawal had scheduled for data that is needed again. */
@@ -820,7 +823,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
   function emit<E extends DpdpEventName>(event: E, payload: DpdpEvents[E]): void {
     for (const listener of listeners.get(event) ?? []) {
       // Run after the current call returns, and never let a listener's error reach the caller.
-      setImmediate(() => {
+      soon(() => {
         try {
           // Each listener gets its own copy, so one can't change what the caller or another listener sees.
           Promise.resolve(listener(structuredClone(payload))).catch((err: unknown) => onListenerError(err, event));

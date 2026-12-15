@@ -3,7 +3,8 @@ import { defineConfig } from "tsup";
 
 // Type declarations come from `tsc -p tsconfig.build.json` (tsup's dts step needs the
 // TypeScript JS API, which TypeScript 7 doesn't ship).
-const shared = { format: ["esm" as const], target: "node20", external: ["drizzle-orm", "jiti", "react", "react/jsx-runtime", "react-dom", "react-native", "node:sqlite"] };
+// `removeNodeProtocol: false` keeps the "node:" in imports: Supabase's Edge Runtime refuses a bare "crypto".
+const shared = { format: ["esm" as const], target: "node20", removeNodeProtocol: false, external: ["drizzle-orm", "jiti", "react", "react/jsx-runtime", "react-dom", "react-native", "node:sqlite"] };
 
 export default defineConfig([
   {
