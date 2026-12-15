@@ -1,5 +1,6 @@
 // Privacy notices built from the config (Section 5, Rule 3), with a version that changes only when
 // the content does, and snapshots kept as proof of what each person was shown (Section 6(10)).
+import { personalItems } from "./files.js";
 import type { DpdpConfig } from "./config.js";
 import { DpdpError } from "./errors.js";
 import { canonicalJson, sha256 } from "./hash.js";
@@ -89,7 +90,7 @@ export interface NoticeTranslation<P extends string = string> {
   fiduciary?: string;
   /** Each consent purpose's description. */
   purposes: Partial<Record<P, string>>;
-  /** Each field's label, keyed `"<data key>.<field>"`, e.g. `"users.phone"`. */
+  /** Each field's label, keyed `"<data key>.<field>"`, e.g. `"users.phone"`; files as `"files.<key>"`. */
   fields: Record<string, string>;
   wording: NoticeWording;
   /** Pages in this language, if you have them. Default `notice.links`. */
@@ -205,14 +206,12 @@ export function buildNotice(config: DpdpConfig<string>, options: { language?: No
       throw new DpdpError("notice-description-missing", `Purpose ${purpose} needs a description for the notice (Rule 3(b)(ii))`);
     }
     const data: NoticeItem["data"] = [];
-    for (const [key, table] of Object.entries(config.data)) {
-      for (const [field, f] of Object.entries(table.fields)) {
-        if (!f.purposes.includes(purpose)) continue;
-        const label = translation ? (translation.fields[`${key}.${field}`] ?? missing(`label for ${key}.${field}`)) : (f.label ?? humanise(field));
-        const same = data.find((d) => d.label === label);
-        if (same) same.fields.push(`${key}.${field}`);
-        else data.push({ label, category: f.category, fields: [`${key}.${field}`] });
-      }
+    for (const { key, name, def: item } of personalItems(config)) {
+      if (!item.purposes.includes(purpose)) continue;
+      const label = translation ? (translation.fields[key] ?? missing(`label for ${key}`)) : (item.label ?? humanise(name));
+      const same = data.find((d) => d.label === label);
+      if (same) same.fields.push(key);
+      else data.push({ label, category: item.category, fields: [key] });
     }
     items.push({ purpose, description, data });
   }

@@ -81,6 +81,11 @@ describe("<ConsentNotice>", () => {
 });
 
 describe("<PrivacyCentre>", () => {
+  it("shows how many files you hold", async () => {
+    render(<PrivacyCentre />, { wrapper: setup({ avatars: ["u1/a.jpg", "u1/b.jpg", "u2/c.jpg"] }).wrapper });
+    expect((await screen.findByText("Profile pictures")).nextElementSibling?.textContent).toBe("2 files");
+  });
+
   it("lets the person change choices, see their data, make a request and name a nominee", async () => {
     const { dpdp, wrapper } = setup();
     const { container } = render(<PrivacyCentre />, { wrapper });

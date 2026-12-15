@@ -1,3 +1,4 @@
+import { type FileAccess, personFolder, type StoredFile } from "./files.js";
 import type { Category, DpdpConfig } from "./config.js";
 import type { DataAccess } from "./data-access.js";
 import { type Duration, durationMs } from "./duration.js";
@@ -33,6 +34,8 @@ export interface AccessSummary {
     /** The person's rows, personal fields only. */
     rows: Record<string, unknown>[];
   }>;
+  /** The person's files in object storage. Only present when there are any. */
+  files?: Array<{ key: string; label?: string; category: Category; purposes: string[]; files: StoredFile[] }>;
   /** Consent purposes currently granted. */
   consents: string[];
   /** Legitimate-use purposes that apply without consent (Section 7), minus any the person objected to. */
@@ -50,6 +53,7 @@ export interface AccessSummary {
 export async function buildAccessSummary(input: {
   config: DpdpConfig<string>;
   data: DataAccess;
+  files?: FileAccess | undefined;
   subjectId: string;
   consents: string[];
   objections?: string[];
@@ -79,6 +83,12 @@ export async function buildAccessSummary(input: {
     if (rows.length > 0) tables.push({ key, table: def.table, fields, rows });
   }
 
+  const files: NonNullable<AccessSummary["files"]> = [];
+  for (const [key, def] of Object.entries(config.files ?? {})) {
+    const found = input.files ? await input.files.list(def.bucket, personFolder(def, key, subjectId)) : [];
+    if (found.length > 0) files.push({ key, ...(def.label ? { label: def.label } : {}), category: def.category, purposes: [...def.purposes], files: found });
+  }
+
   const sharedWith = Object.entries(config.processors ?? {})
     .map(([name, p]) => ({
       name,
@@ -92,6 +102,7 @@ export async function buildAccessSummary(input: {
     subjectId,
     generatedAt: now,
     data: tables,
+    ...(files.length > 0 ? { files } : {}),
     consents,
     legitimateUses,
     ...(objections.length > 0 ? { objections: [...objections] } : {}),

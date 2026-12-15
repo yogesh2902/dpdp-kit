@@ -1,3 +1,4 @@
+import { filesPathProblem, personalItems } from "./files.js";
 import { CHILD_EXEMPTIONS, type DpdpConfig, indiaMidnight, LEGITIMATE_USES, type Retention, RULES_COMMENCE, RULES_PUBLISHED } from "./config.js";
 import { type Duration, durationMs, isDuration } from "./duration.js";
 import { isNoticeLanguage } from "./languages.js";
@@ -42,6 +43,8 @@ export interface Issue {
     | "security-measure-missing"
     | "access-log-retention-too-short"
     | "invalid-erase"
+    | "invalid-files"
+    | "overlapping-files"
     | "erase-not-null"
     | "erase-type-mismatch"
     // legal holds against the database's foreign keys
@@ -269,6 +272,8 @@ export function audit(config: DpdpConfig<string>): Issue[] {
     }
   }
 
+  checkFiles(config, known, used, issues);
+
   for (const [name, processor] of Object.entries(config.processors ?? {})) {
     checkPurposeList(processor.purposes, known, used, `processors.${name}`, issues);
   }
@@ -478,6 +483,34 @@ function checkChildren(config: DpdpConfig<string>, issues: Issue[]) {
   }
 }
 
+/** Files in object storage: erasing deletes a whole folder, so it must hold one person's files for one entry. */
+function checkFiles(config: DpdpConfig<string>, known: Set<string>, used: Set<string>, issues: Issue[]) {
+  const entries = Object.entries(config.files ?? {});
+  for (const [key, def] of entries) {
+    const path = `files.${key}`;
+    if (typeof def.bucket !== "string" || !def.bucket.trim()) {
+      issues.push({ level: "error", code: "invalid-files", path: `${path}.bucket`, message: "Name the bucket the files are in." });
+    }
+    const problem = filesPathProblem(def.path);
+    if (problem) {
+      issues.push({ level: "error", code: "invalid-files", path: `${path}.path`, message: `The path ${problem}. Use e.g. "{subjectId}/" or "users/{subjectId}/receipts/".` });
+    }
+    checkPurposeList(def.purposes, known, used, path, issues);
+    if (def.legalHold && !isDuration(def.legalHold.keep)) {
+      issues.push({ level: "error", code: "invalid-duration", path: `${path}.legalHold.keep`, message: `${JSON.stringify(def.legalHold.keep)} is not a duration. Use e.g. "8y".` });
+    }
+    const outer = entries.find(([other, o], i) => other !== key && o.bucket === def.bucket && def.path?.startsWith(o.path) && (o.path !== def.path || i < entries.findIndex(([k]) => k === key)));
+    if (outer && !problem) {
+      issues.push({
+        level: "error",
+        code: "overlapping-files",
+        path: `${path}.path`,
+        message: `This folder is inside files.${outer[0]} (${JSON.stringify(outer[1].path)}), so erasing those files would delete these too. Give each entry its own folder, or make them one entry.`,
+      });
+    }
+  }
+}
+
 /** Each field's `erase` setting must be "null", "redact" or { value }. */
 function checkErase(config: DpdpConfig<string>, issues: Issue[]) {
   for (const [key, table] of Object.entries(config.data ?? {})) {
@@ -537,16 +570,14 @@ const SECURITY_MEASURES = [
 
 /** Rule 6(1): reasonable security safeguards. */
 function checkSecurity(config: DpdpConfig<string>, issues: Issue[]) {
-  for (const [key, table] of Object.entries(config.data ?? {})) {
-    for (const [field, def] of Object.entries(table.fields ?? {})) {
-      if (!def.protect && isHighRisk(field, def.category)) {
-        issues.push({
-          level: "warning",
-          code: "unprotected-high-risk-field",
-          path: `data.${key}.fields.${field}.protect`,
-          message: `${field} looks like high-risk personal data. Rule 6(1)(a) lists encryption, obfuscation, masking and virtual tokens as safeguards: store it protected (see dpdp-kit/protect) and say how with protect: "encrypted" | "tokenised" | "masked" | "hashed".`,
-        });
-      }
+  for (const { name, def, path } of personalItems(config)) {
+    if (!def.protect && isHighRisk(name, def.category)) {
+      issues.push({
+        level: "warning",
+        code: "unprotected-high-risk-field",
+        path: `${path}.protect`,
+        message: `${name} looks like high-risk personal data. Rule 6(1)(a) lists encryption, obfuscation, masking and virtual tokens as safeguards: store it protected (see dpdp-kit/protect) and say how with protect: "encrypted" | "tokenised" | "masked" | "hashed".`,
+      });
     }
   }
 
@@ -678,11 +709,9 @@ function checkNotice(config: DpdpConfig<string>, issues: Issue[]) {
   }
 
   const consentPurposes = Object.entries(config.purposes).filter(([, d]) => d.basis === "consent").map(([p]) => p);
-  const noticeFields = Object.entries(config.data).flatMap(([key, table]) =>
-    Object.entries(table.fields ?? {})
-      .filter(([, f]) => f.purposes?.some((p) => consentPurposes.includes(p)))
-      .map(([field, f]) => ({ key: `${key}.${field}`, label: f.label })),
-  );
+  const noticeFields = personalItems(config)
+    .filter(({ def }) => def.purposes?.some((p) => consentPurposes.includes(p)))
+    .map(({ key, path, def }) => ({ key, path, label: def.label }));
   for (const p of consentPurposes) {
     if (!config.purposes[p]?.description?.trim()) {
       issues.push({
@@ -697,7 +726,7 @@ function checkNotice(config: DpdpConfig<string>, issues: Issue[]) {
     issues.push({
       level: "warning",
       code: "notice-label-missing",
-      path: `data.${f.key.replace(".", ".fields.")}.label`,
+      path: `${f.path}.label`,
       message: `The notice lists each item of data (Rule 3(b)(i)). Without a label it shows the field name made readable; set label to what people would call it, e.g. "Mobile number".`,
     });
   }

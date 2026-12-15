@@ -28,6 +28,8 @@ export interface Labels {
   dataHeading: string;
   dataIntro: string;
   noData: string;
+  /** How many files you hold, e.g. "3 files". */
+  fileCount: (count: number) => string;
   sharedWith: string;
   sharedWithNobody: string;
   download: string;
@@ -107,6 +109,7 @@ export const DEFAULT_LABELS: Labels = {
   dataHeading: "Your data",
   dataIntro: "What we hold about you, and who we share it with.",
   noData: "We hold no personal data about you.",
+  fileCount: (count) => (count === 1 ? "1 file" : `${count} files`),
   sharedWith: "Shared with",
   sharedWithNobody: "We don't share your data with anyone.",
   download: "Download a copy",

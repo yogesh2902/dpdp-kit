@@ -1,3 +1,4 @@
+import { personalItems } from "./files.js";
 import { isHighRisk } from "./audit.js";
 import type { DpdpConfig } from "./config.js";
 import { DEFAULT_ACCESS_LOG_RETENTION } from "./access.js";
@@ -32,11 +33,9 @@ export function safeguardsReport(config: DpdpConfig<string>): Safeguard[] {
   // (a) encryption, obfuscation, masking, virtual tokens
   const protectedFields: string[] = [];
   const unprotected: string[] = [];
-  for (const [key, table] of Object.entries(config.data ?? {})) {
-    for (const [field, def] of Object.entries(table.fields ?? {})) {
-      if (def.protect) protectedFields.push(`${key}.${field}: ${def.protect}`);
-      else if (isHighRisk(field, def.category)) unprotected.push(`${key}.${field}`);
-    }
+  for (const { key, name, def } of personalItems(config)) {
+    if (def.protect) protectedFields.push(`${key}: ${def.protect}`);
+    else if (isHighRisk(name, def.category)) unprotected.push(key);
   }
   report.push({
     clause: "(a)",

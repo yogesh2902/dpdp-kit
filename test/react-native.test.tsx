@@ -34,6 +34,12 @@ describe("dpdp-kit/react-native", () => {
     await waitFor(async () => expect((await dpdp.consent.history("u1"))[0]).toMatchObject({ language: "hi" }));
   });
 
+  it("<PrivacyCentre>: how many files you hold", async () => {
+    render(<PrivacyCentre />, { wrapper: setup({ avatars: ["u1/a.jpg"] }).wrapper });
+    expect(await screen.findByText("Profile pictures")).toBeTruthy();
+    expect(screen.getByText("1 file")).toBeTruthy();
+  });
+
   it("<PrivacyCentre>: choices, data, a request and a nominee", async () => {
     const { dpdp, wrapper } = setup();
     render(<PrivacyCentre theme="dark" />, { wrapper });

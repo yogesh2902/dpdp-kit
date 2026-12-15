@@ -13,6 +13,11 @@ const { createDpdp, defineConfig, memoryStore } = await import("dpdp-kit");
 const { requireConsent } = await import("dpdp-kit/express");
 await import("dpdp-kit/hono");
 {
+  const { supabaseFiles } = await import("dpdp-kit/supabase");
+  const { s3Files } = await import("dpdp-kit/s3");
+  if (typeof supabaseFiles({}).deleteFolder !== "function" || typeof s3Files({}).deleteFolder !== "function") fail("file access");
+}
+{
   const { formatEvidence, staticEvidence } = await import("dpdp-kit");
   const md = formatEvidence(staticEvidence(defineConfig({ fiduciary: { name: "Smoke" }, purposes: { a: { basis: "legitimate-use", retain: "while-active" } }, data: {} })));
   if (!md.startsWith("# DPDP Act evidence: Smoke")) fail("formatEvidence");

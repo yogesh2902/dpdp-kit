@@ -57,6 +57,7 @@ import {
   inactivityRuntime,
 } from "./inactivity.js";
 import { isStatsStore } from "./stats.js";
+import type { FileAccess } from "./files.js";
 import { DpdpError, SeqConflictError } from "./errors.js";
 import { canonicalJson, sha256 } from "./hash.js";
 import { isNoticeLanguage, type NoticeLanguage } from "./languages.js";
@@ -205,6 +206,11 @@ export interface DpdpOptions<P extends string> {
    * `drizzleData(db)` from `dpdp-kit/drizzle`, or your own `DataAccess`.
    */
   data?: DataAccess;
+  /**
+   * How to reach the files in `config.files`: `supabaseFiles(client)` from `dpdp-kit/supabase`,
+   * `s3Files(client)` from `dpdp-kit/s3`, or your own `FileAccess`.
+   */
+  files?: FileAccess;
   /** Hooks for each processor in `config.processors`, to stop or erase on their side. */
   processors?: Partial<Record<string, ProcessorHooks>>;
   /** Clock, for tests. */
@@ -734,6 +740,14 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
     return options.data;
   }
 
+  /** Undefined when the config has no files; throws when it has some and no way to reach them. */
+  function fileAccess(): FileAccess | undefined {
+    if (Object.keys(config.files ?? {}).length > 0 && !options.files) {
+      throw new DpdpError("no-data-access", "config.files lists people's files: pass `files` to createDpdp (e.g. supabaseFiles(client)) to read them");
+    }
+    return options.files;
+  }
+
   async function schedule(plan: ErasurePlan, taskOptions: TaskOptions = {}): Promise<ErasureTask[]> {
     const tasks = tasksFromPlan(config, plan, nowIso(), taskOptions);
     if (tasks.length > 0) {
@@ -1219,6 +1233,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
           config,
           store: fullStore("The retention runner"),
           data: options.data,
+          files: options.files,
           processors: processorHooks,
           now: nowIso(),
           limit: input.limit ?? 500,
@@ -1706,6 +1721,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
         return buildAccessSummary({
           config,
           data: dataAccess(),
+          files: fileAccess(),
           subjectId,
           consents: [...grantedPurposes(events)],
           objections: [...objectedPurposes(events)],

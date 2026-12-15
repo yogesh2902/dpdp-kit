@@ -1,7 +1,7 @@
 // A shop config and a provider wired to the real HTTP API, for the React tests.
 import type { ReactNode } from "react";
 import { createClient } from "../src/client.js";
-import { createDpdp, defineConfig, memoryData, memoryStore } from "../src/index.js";
+import { createDpdp, defineConfig, memoryData, memoryFiles, memoryStore } from "../src/index.js";
 import { createHandlers } from "../src/next.js";
 import { DpdpProvider } from "../src/react/index.js";
 
@@ -52,10 +52,13 @@ export type Purpose = keyof typeof config.purposes;
 
 /**
  * A provider whose client reaches the real API as u1; `hold` delays every answer, `holdNextWrite`
- * only the next write, and `refuse` turns writes away.
+ * only the next write, and `refuse` turns writes away. `avatars` adds a bucket with these files.
  */
-export function setup() {
-  const dpdp = createDpdp({ config, store: memoryStore(), data: memoryData({ users: [{ id: "u1", name: "Asha", phone: "98xxxxxx01" }] }) });
+export function setup({ avatars }: { avatars?: string[] } = {}) {
+  const withFiles = avatars
+    ? { config: { ...config, files: { avatars: { bucket: "avatars", path: "{subjectId}/", category: "content", label: "Profile pictures", purposes: ["account" as const] } } }, files: memoryFiles({ avatars }) }
+    : {};
+  const dpdp = createDpdp({ config, ...withFiles, store: memoryStore(), data: memoryData({ users: [{ id: "u1", name: "Asha", phone: "98xxxxxx01" }] }) });
   const control = { refuse: false, hold: undefined as Promise<void> | undefined, holdNextWrite: undefined as Promise<void> | undefined, calls: [] as string[] };
   const handlers = createHandlers(dpdp, { base: "/privacy", subject: () => "u1", limitWrites: () => !control.refuse });
   const client = createClient({

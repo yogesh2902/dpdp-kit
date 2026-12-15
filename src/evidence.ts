@@ -88,6 +88,8 @@ export interface EvidenceReport {
     erase?: "rows";
     legalHold?: LegalHold;
   }>;
+  /** Files in object storage. Only with `config.files`. */
+  files?: Array<{ key: string; bucket: string; path: string; category: string; purposes: string[]; protect?: string; legalHold?: { reason: string; keep: string } }>;
   processors: Array<{ name: string; purposes: string[]; contract?: string; countries?: string[]; foreignState?: boolean }>;
   minimumRetention?: string;
   audit: Issue[];
@@ -133,6 +135,19 @@ export function staticEvidence(config: DpdpConfig<string>, generatedAt = new Dat
       ...(t.erase === "rows" && !t.legalHold ? { erase: "rows" as const } : {}),
       ...(t.legalHold ? { legalHold: { ...t.legalHold } } : {}),
     })),
+    ...(Object.keys(config.files ?? {}).length > 0
+      ? {
+          files: Object.entries(config.files ?? {}).map(([key, f]) => ({
+            key,
+            bucket: f.bucket,
+            path: f.path,
+            category: f.category,
+            purposes: [...f.purposes],
+            ...(f.protect ? { protect: f.protect } : {}),
+            ...(f.legalHold ? { legalHold: { ...f.legalHold } } : {}),
+          })),
+        }
+      : {}),
     processors: Object.entries(config.processors ?? {}).map(([name, p]) => ({
       name,
       purposes: [...p.purposes],
@@ -266,7 +281,14 @@ export function formatEvidence(r: EvidenceReport): string {
           `**${t.key}** (\`${t.table}\`)${t.legalHold ? `: kept ${t.legalHold.keep} for ${t.legalHold.reason}, then ${t.legalHold.then === "delete" ? "deleted" : "anonymised"}` : t.erase === "rows" ? ": rows deleted when no purpose needs them" : ""}\n\n` +
           table(["Field", "Category", "Purposes", "Protection"], t.fields.map((f) => [f.field, f.category, f.purposes.join(", "), f.protect ?? ""])),
       )
-      .join("\n\n") + (r.minimumRetention ? `\n\nMinimum retention (Rule 8(3)): ${r.minimumRetention}.` : ""),
+      .join("\n\n") +
+      (r.files
+        ? `\n\n**Files in object storage**\n\n${table(
+            ["Files", "Bucket", "Folder", "Category", "Purposes", "Protection", "Legal hold"],
+            r.files.map((f) => [f.key, f.bucket, f.path, f.category, f.purposes.join(", "), f.protect ?? "", f.legalHold ? `${f.legalHold.keep} for ${f.legalHold.reason}, then deleted` : ""]),
+          )}`
+        : "") +
+      (r.minimumRetention ? `\n\nMinimum retention (Rule 8(3)): ${r.minimumRetention}.` : ""),
   );
 
   section(

@@ -39,6 +39,23 @@ export interface TablePlan {
   hold?: LegalHold;
 }
 
+export interface FilesPlan {
+  /** Key in `config.files`. */
+  key: string;
+  bucket: string;
+  /** As in the config, with `{subjectId}` in it. */
+  path: string;
+  /**
+   * - `delete-files`: no purpose is left; delete the person's files after `after`.
+   * - `hold`: delete them once the legal hold ends.
+   * - `keep`: still needed for `keptFor`.
+   */
+  action: "delete-files" | "hold" | "keep";
+  after?: Duration;
+  keptFor?: string[];
+  hold?: { reason: string; keep: Duration };
+}
+
 export interface ProcessorPlan {
   name: string;
   /**
@@ -58,6 +75,8 @@ export interface ErasurePlan {
   ended: string[];
   remaining: string[];
   tables: TablePlan[];
+  /** Files in object storage. Only when `config.files` has some the ended purposes were for. */
+  files?: FilesPlan[];
   processors: ProcessorPlan[];
   /**
    * From `config.minimumRetention`. Rule 8(3): personal data, traffic data and logs of each
@@ -138,6 +157,17 @@ export function planErasure(config: DpdpConfig<string>, input: PlanInput): Erasu
     });
   }
 
+  const files: FilesPlan[] = [];
+  for (const [key, def] of Object.entries(config.files ?? {})) {
+    const endedHere = def.purposes.filter((p) => ended.has(p));
+    if (endedHere.length === 0) continue;
+    const keptFor = def.purposes.filter((p) => remaining.has(p));
+    const base = { key, bucket: def.bucket, path: def.path };
+    if (keptFor.length > 0) files.push({ ...base, action: "keep", keptFor });
+    else if (def.legalHold) files.push({ ...base, action: "hold", hold: def.legalHold });
+    else files.push({ ...base, action: "delete-files", after: input.reason === "inactivity" ? "0d" : erasureDelay(config, endedHere) });
+  }
+
   const processors: ProcessorPlan[] = [];
   for (const [name, processor] of Object.entries(config.processors ?? {})) {
     const endedHere = processor.purposes.filter((p) => ended.has(p));
@@ -152,6 +182,7 @@ export function planErasure(config: DpdpConfig<string>, input: PlanInput): Erasu
     ended: [...ended],
     remaining: [...remaining],
     tables,
+    ...(files.length > 0 ? { files } : {}),
     processors,
     ...(config.minimumRetention !== undefined ? { minimumRetention: config.minimumRetention } : {}),
   };

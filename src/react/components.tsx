@@ -328,7 +328,7 @@ export function MyData({ labels }: { labels?: Partial<Labels> }) {
       <Status loading={summary.loading && !s} error={!s && summary.error} labels={l} retry={summary.reload} />
       {s && (
         <>
-          {held.length === 0 && <p>{l.noData}</p>}
+          {held.length === 0 && !s.files?.length && <p>{l.noData}</p>}
           {held.map((t) => (
             <dl key={t.key} className="dpdp-table">
               {t.rows.map((row, r) =>
@@ -341,6 +341,16 @@ export function MyData({ labels }: { labels?: Partial<Labels> }) {
               )}
             </dl>
           ))}
+          {s.files && s.files.length > 0 && (
+            <dl className="dpdp-table">
+              {s.files.map((f) => (
+                <div key={f.key} className="dpdp-row">
+                  <dt>{f.label ?? fieldLabel([], f.key)}</dt>
+                  <dd>{l.fileCount(f.files.length)}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
           <h3 className="dpdp-subheading">{l.sharedWith}</h3>
           {s.sharedWith.length === 0 ? (
             <p>{l.sharedWithNobody}</p>

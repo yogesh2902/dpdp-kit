@@ -78,7 +78,8 @@ export const DEFAULT_ACCESS_LOG_RETENTION = "1y";
 
 /**
  * Expand field keys against the data map: `"users.phone"` stays as it is; `"users.*"` and
- * `"users"` become every personal field of that table. Returns the keys it doesn't know too.
+ * `"users"` become every personal field of that table. Files are `"files.avatars"`, or `"files.*"`
+ * and `"files"` for all of them. Returns the keys it doesn't know too.
  */
 export function resolveFields(config: DpdpConfig<string>, keys: readonly string[]): { fields: string[]; unknown: string[] } {
   const fields = new Set<string>();
@@ -86,7 +87,11 @@ export function resolveFields(config: DpdpConfig<string>, keys: readonly string[
   for (const key of keys) {
     const [table, field, ...extra] = key.split(".");
     const def = table ? config.data[table] : undefined;
-    if (!def || extra.length > 0) {
+    if (!def && table === "files" && config.files && extra.length === 0) {
+      if (field === undefined || field === "*") for (const f of Object.keys(config.files)) fields.add(`files.${f}`);
+      else if (config.files[field]) fields.add(key);
+      else unknown.push(key);
+    } else if (!def || extra.length > 0) {
       unknown.push(key);
     } else if (field === undefined || field === "*") {
       for (const f of Object.keys(def.fields)) fields.add(`${table}.${f}`);
@@ -103,7 +108,7 @@ export function resolveFields(config: DpdpConfig<string>, keys: readonly string[
 export function fieldsOutsidePurpose(config: DpdpConfig<string>, fields: readonly string[], purpose: string): string[] {
   return fields.filter((key) => {
     const [table, field] = key.split(".") as [string, string];
-    const def = config.data[table]?.fields[field];
+    const def = config.data[table]?.fields[field] ?? (table === "files" ? config.files?.[field] : undefined);
     return !def || !def.purposes.includes(purpose);
   });
 }
