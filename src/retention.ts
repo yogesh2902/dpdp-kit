@@ -3,6 +3,7 @@ import { type DpdpConfig, erasedValue } from "./config.js";
 import type { DataAccess } from "./data-access.js";
 import { type Duration, durationMs, maxDuration } from "./duration.js";
 import type { ErasurePlan } from "./erasure.js";
+import { type FileAccess, personFolder } from "./files.js";
 import type { ErasureTask, TaskStore } from "./records.js";
 
 /** What a processor hook is told. */
@@ -88,6 +89,18 @@ export function tasksFromPlan(config: DpdpConfig<string>, plan: ErasurePlan, now
     });
   }
 
+  for (const files of plan.files ?? []) {
+    if (files.action === "keep") continue;
+    tasks.push({
+      ...base,
+      id: randomUUID(),
+      kind: "delete-files",
+      table: files.key,
+      ...(plan.reason === "objection" && files.action !== "hold" ? { purposes: [...plan.ended] } : {}),
+      dueAt: due(files.hold?.keep ?? files.after ?? "0d"),
+    });
+  }
+
   for (const processor of plan.processors) {
     tasks.push({ ...base, id: randomUUID(), kind: "processor-stop", processor: processor.name, purposes: processor.ended, dueAt: now });
     if (processor.action === "erase") {
@@ -122,6 +135,8 @@ export function stillDue(config: DpdpConfig<string>, task: ErasureTask, remainin
     return ended.length === task.purposes?.length ? task : { ...task, purposes: ended };
   }
 
+  if (task.kind === "delete-files") return config.files?.[task.table ?? ""]?.purposes.some(applies) ? undefined : task;
+
   const def = config.data[task.table ?? ""];
   if (!def) return task; // running it reports that the table left the data map
   const planned = task.kind === "delete-rows" ? Object.keys(def.fields) : (task.fields ?? []);
@@ -139,6 +154,7 @@ export interface RunInput {
   config: DpdpConfig<string>;
   store: TaskStore;
   data: DataAccess | undefined;
+  files: FileAccess | undefined;
   processors: Record<string, ProcessorHooks>;
   now: string;
   limit: number;
@@ -156,6 +172,12 @@ async function carryOut(task: ErasureTask, input: RunInput): Promise<{ affected?
     if (!hook) return { manual: true };
     await hook({ subjectId: task.subjectId, purposes: task.purposes ?? [], reason: task.reason });
     return {};
+  }
+  if (task.kind === "delete-files") {
+    const files = input.config.files?.[task.table ?? ""];
+    if (!files) throw new Error(`"${task.table}" is no longer in config.files`);
+    if (!input.files) throw new Error("No file access configured: pass `files` to createDpdp, e.g. supabaseFiles(client), to delete files");
+    return { affected: await input.files.deleteFolder(files.bucket, personFolder(files, task.table ?? "", task.subjectId)) };
   }
   const def = input.config.data[task.table ?? ""];
   if (!def) throw new Error(`Table "${task.table}" is no longer in the data map`);

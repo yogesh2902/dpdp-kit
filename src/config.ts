@@ -209,6 +209,30 @@ export interface TableDef<P extends string = string> {
   legalHold?: LegalHold;
 }
 
+/**
+ * People's files in object storage (Supabase Storage, S3…): pictures, uploads, documents. Deleting a
+ * person's rows doesn't delete their files, so list them here. They're deleted when no purpose is
+ * left, through the `files` you pass to `createDpdp`.
+ */
+export interface FilesDef<P extends string = string> {
+  /** The bucket's name. */
+  bucket: string;
+  /**
+   * The folder that holds one person's files, with `{subjectId}` where their id goes, ending in `/`:
+   * `"{subjectId}/"` or `"users/{subjectId}/receipts/"`. Erasing deletes everything inside it.
+   */
+  path: string;
+  category: Category;
+  /** What the notice calls them, e.g. `"Profile picture"`. Default: the entry's name made readable. */
+  label?: string;
+  /** Every purpose the files are held for. When all of them end, the files must go. */
+  purposes: readonly P[];
+  /** How they are protected where they're stored (Rule 6(1)(a)). See `Protection`. */
+  protect?: Protection;
+  /** Another law says you must keep them, e.g. invoices. They're deleted once `keep` has passed. */
+  legalHold?: { reason: string; keep: Duration };
+}
+
 /** A third party you share data with (SMS gateway, analytics, payment provider…). */
 export interface ProcessorDef<P extends string = string> {
   purposes: readonly P[];
@@ -363,6 +387,8 @@ export interface DpdpConfig<P extends string = string> {
   fiduciary: FiduciaryDef;
   purposes: { readonly [K in P]: PurposeDef };
   data: Record<string, TableDef<NoInfer<P>>>;
+  /** People's files in object storage, keyed by a name you choose. See `FilesDef`. */
+  files?: Record<string, FilesDef<NoInfer<P>>>;
   processors?: Record<string, ProcessorDef<NoInfer<P>>>;
   /** Transfers outside India. See `TransfersConfig`. */
   transfers?: TransfersConfig<NoInfer<P>>;

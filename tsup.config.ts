@@ -24,6 +24,8 @@ export default defineConfig([
       mysql: "src/mysql.ts",
       prisma: "src/prisma.ts",
       mongodb: "src/mongodb.ts",
+      supabase: "src/supabase.ts",
+      s3: "src/s3.ts",
       cli: "src/cli.ts",
     },
     clean: false,

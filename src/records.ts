@@ -60,10 +60,11 @@ export interface RightsRequest {
  * One step of erasing a person's data.
  * - `erase-fields`: set the listed fields to null in that table's rows for the person.
  * - `delete-rows`: delete the person's rows in that table.
+ * - `delete-files`: delete the person's files in object storage.
  * - `processor-stop`: tell a processor to stop using the data for the ended purposes (Section 6(6)).
  * - `processor-erase`: tell a processor to erase the data (Section 8(7)(b)).
  */
-export type TaskKind = "erase-fields" | "delete-rows" | "processor-stop" | "processor-erase";
+export type TaskKind = "erase-fields" | "delete-rows" | "delete-files" | "processor-stop" | "processor-erase";
 
 /**
  * - `pending`: waiting for its due date.
@@ -81,7 +82,7 @@ export interface ErasureTask {
   /** Why it exists: `"withdrawal"`, `"account-deletion"` or `"erasure-request"`. */
   reason: string;
   kind: TaskKind;
-  /** Key in `config.data`, for table tasks. */
+  /** Key in `config.data`, for table tasks, or in `config.files`, for `delete-files`. */
   table?: string;
   /** Field names (as in the data map), for `erase-fields`. */
   fields?: string[];
@@ -96,7 +97,7 @@ export interface ErasureTask {
   attempts: number;
   claimedAt?: string;
   doneAt?: string;
-  /** Rows changed, for table tasks. */
+  /** Rows changed, for table tasks, or files deleted. */
   affected?: number;
   /** Message from the last failure, for developers. */
   lastError?: string;

@@ -119,6 +119,19 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm vitest run test/mysql-server.test.ts test/store-contract.test.ts -t "mysql|MySQL"
 
+  storage:
+    name: Real Supabase Storage and S3 servers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: scripts/test-servers.sh storage
+
   examples:
     name: Example apps, a year-long customer journey
     needs: check

@@ -77,6 +77,7 @@ export {
   type SecurityConfig,
   purposeNames,
   type Retention,
+  type FilesDef,
   type TableDef,
 } from "./config.js";
 export {
@@ -170,6 +171,7 @@ export {
   type ErasureReason,
   type FieldPlan,
   type PlanInput,
+  type FilesPlan,
   type ProcessorPlan,
   planErasure,
   type TablePlan,
@@ -189,6 +191,7 @@ export {
   memoryStore,
 } from "./store.js";
 export { type DataAccess, memoryData } from "./data-access.js";
+export { type FileAccess, memoryFiles, type StoredFile } from "./files.js";
 export {
   type ErasureTask,
   REQUEST_TYPES,

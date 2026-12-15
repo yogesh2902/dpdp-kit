@@ -421,7 +421,7 @@ export function MyData(look: ScreenProps) {
       <Status loading={summary.loading && !d} error={!d && summary.error} retry={summary.reload} l={l} s={s} />
       {d && (
         <>
-          {held.length === 0 && <Text style={s.text}>{l.noData}</Text>}
+          {held.length === 0 && !d.files?.length && <Text style={s.text}>{l.noData}</Text>}
           {held.map((t) =>
             t.rows.map((row, r) =>
               Object.entries(row).map(([field, value]) => (
@@ -432,6 +432,12 @@ export function MyData(look: ScreenProps) {
               )),
             ),
           )}
+          {d.files?.map((f) => (
+            <View key={f.key} style={s.row}>
+              <Text style={s.small}>{f.label ?? fieldLabel([], f.key)}</Text>
+              <Text style={s.text}>{l.fileCount(f.files.length)}</Text>
+            </View>
+          ))}
           <Text style={s.subheading} accessibilityRole="header">
             {l.sharedWith}
           </Text>

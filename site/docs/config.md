@@ -80,6 +80,10 @@ A field can say what it becomes when it's erased, with `erase`: `"null"` (the de
 
 Each field can also say how it's protected where it's stored, with `protect`: `"encrypted"`, `"tokenised"`, `"masked"` or `"hashed"` (Rule 6(1)(a)). The audit warns when a high-risk identifier, such as Aadhaar, PAN or a bank account number, has none. See [Security and access logs](../security/).
 
+## files
+
+People's files in object storage, keyed by a name you choose: the `bucket`, the `path` of the folder that holds one person's files (`"{subjectId}/"`), and the same `category`, `label`, `purposes` and `protect` as a field. New in 0.9. See [Files in storage](../files/).
+
 ## processors
 
 Third parties that process data for you (Data Processors), with the purposes they serve. When a purpose ends, dpdp-kit tells you which processors to notify, and the retention runner calls their hooks. See [Erasure and retention](../erasure/).
