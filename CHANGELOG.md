@@ -1,10 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.9.2
+
+**Upgrade if people can still use your app while their account is being deleted.** A row they wrote in that time, such as a game, could keep their data after the account was gone.
 
 ### Fixed
 
 - **Rows a person writes while their account is being deleted are erased too.** The person's other tables were erased before the account, but a row written between the two, such as a game played while the account's deletion was retried, lost its link with the account (`ON DELETE SET NULL`) and kept their data. Now `retention.run()` erases those tables once more just before it deletes the account. Once someone asks to delete their account, stop them using it, since a row written in the last moment can still slip through. [Docs](https://dpdp-kit.js.org/docs/erasure/#carrying-it-out).
+
+### Upgrading from 0.9.1
+
+There's no database migration and no change to the API. Each account deletion now erases the person's other tables a second time, just before the account, so expect those updates in your database logs.
 
 ## 0.9.1
 
