@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Rows a person writes while their account is being deleted are erased too.** The person's other tables were erased before the account, but a row written between the two, such as a game played while the account's deletion was retried, lost its link with the account (`ON DELETE SET NULL`) and kept their data. Now `retention.run()` erases those tables once more just before it deletes the account. Once someone asks to delete their account, stop them using it, since a row written in the last moment can still slip through. [Docs](https://dpdp-kit.js.org/docs/erasure/#carrying-it-out).
+
 ## 0.9.1
 
 **Upgrade if your tables link to the account with `ON DELETE SET NULL`.** Deleting an account could leave the person's data in those tables and still report it erased.

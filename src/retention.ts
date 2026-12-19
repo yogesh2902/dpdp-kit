@@ -205,6 +205,7 @@ function taskRank(config: DpdpConfig<string>, task: ErasureTask): number {
  * A person's account row goes after their rows in other tables: deleting it first can clear whose
  * the others are (`ON DELETE SET NULL`), and they'd never be found. While one of those is still
  * running elsewhere, or failed and will be retried, the account's task waits for a later run.
+ * Just before it goes, those tables are erased once more, for rows written in the meantime.
  */
 export async function runDueTasks(input: RunInput): Promise<RunReport> {
   const when = { now: input.now, staleBefore: addMs(input.now, -STALE_AFTER_MS), maxAttempts: MAX_ATTEMPTS };
@@ -220,6 +221,28 @@ export async function runDueTasks(input: RunInput): Promise<RunReport> {
         rank(t) < rank(task) &&
         (isRunnable(t, when) || (t.status === "running" && (t.claimedAt ?? "") >= when.staleBefore)),
     );
+
+  /**
+   * Just before the account goes, erase again in the person's other tables, from the same erasure.
+   * Rows they wrote after those tasks ran, such as a game played while the account still worked or
+   * while its deletion was retried, would otherwise lose their link with the account and stay.
+   */
+  const catchUp = async (task: ErasureTask) => {
+    const earlier = (await input.store.listTasks({ subjectId: task.subjectId })).filter(
+      (t) =>
+        t.status === "done" &&
+        (t.kind === "delete-rows" || t.kind === "erase-fields") &&
+        t.reason === task.reason &&
+        t.createdAt === task.createdAt &&
+        rank(t) < rank(task),
+    );
+    for (const t of earlier.sort((a, b) => rank(a) - rank(b))) {
+      const left = t.reason === "withdrawal" || t.reason === "objection" ? stillDue(input.config, t, await input.remaining(t.subjectId)) : t;
+      if (!left) continue;
+      // Their `affected` stays as it was: updating rows already erased counts them again.
+      await carryOut(left, input);
+    }
+  };
 
   const run = async (listed: ErasureTask): Promise<void> => {
     if (tried.has(listed.id)) return;
@@ -246,6 +269,7 @@ export async function runDueTasks(input: RunInput): Promise<RunReport> {
         (report.cancelled ??= []).push(cancelled);
         return;
       }
+      if (rank(task) > 0) await catchUp(task);
       const result = await carryOut(task, input);
       const { lastError: _, claimedAt: __, ...rest } = task;
       const finished: ErasureTask = result.manual
