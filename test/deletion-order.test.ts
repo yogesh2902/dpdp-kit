@@ -109,6 +109,51 @@ describe("deleting an account, with ON DELETE SET NULL", () => {
     await client.close();
   });
 
+  it("erases rows the person wrote while the account's deletion was retried", async () => {
+    const { client, dpdp, rows, advance } = await setup();
+    // A table outside the data map, linked without ON DELETE, blocks deleting the account for now.
+    await client.exec("CREATE TABLE sessions (user_id text REFERENCES users(id)); INSERT INTO sessions VALUES ('a')");
+    await dpdp.erasure.deleteAccount("a");
+    advance(366 * DAY);
+    const first = await dpdp.retention.run();
+    expect(first.failed.map((t) => t.table)).toEqual(["users"]);
+    expect(await rows(names)).toEqual(erased);
+    // The account still works, and Asha plays another game before the retry.
+    await client.exec("INSERT INTO games VALUES ('g3', 'a', 'asha', 'b', 'bala'); DELETE FROM sessions");
+    advance(60 * 60 * 1000);
+    expect((await dpdp.retention.run()).done.map((t) => t.table)).toEqual(["users"]);
+    expect(await rows(names)).toEqual([...erased, { id: "g3", white_name: "Deleted player", black_name: "bala" }]);
+    await client.close();
+  });
+
+  it("erases rows written between the person's other tables and the account in one run", async () => {
+    const { client, store, rows, advance } = await setup();
+    const query = async (text: string, params: readonly unknown[]) => (await client.query<Record<string, unknown>>(text, [...params])).rows;
+    const data = postgresData(query);
+    let played = false;
+    const racing = {
+      ...data,
+      async eraseFields(...args: Parameters<typeof data.eraseFields>) {
+        const changed = await data.eraseFields(...args);
+        // A game starts right after the last of Asha's games were renamed.
+        if (args[1] === "black_user_id" && !played) {
+          played = true;
+          await client.exec("INSERT INTO games VALUES ('g3', 'b', 'bala', 'a', 'asha')");
+        }
+        return changed;
+      },
+    };
+    let t = Date.parse("2026-12-15T10:00:00.000Z");
+    const dpdp = createDpdp({ config, store, data: racing, now: () => new Date(t) });
+    await dpdp.erasure.deleteAccount("a");
+    t += 366 * DAY;
+    advance(366 * DAY);
+    expect((await dpdp.retention.run()).failed).toEqual([]);
+    expect(played).toBe(true);
+    expect(await rows(names)).toEqual([...erased, { id: "g3", white_name: "bala", black_name: "Deleted player" }]);
+    await client.close();
+  });
+
   it("doesn't wait for rows a legal hold keeps for years", async () => {
     const held = { ...config, data: { ...config.data, posts: { ...config.data.posts!, legalHold: { reason: "Law", keep: "8y", then: "delete" } } } } as DpdpConfig<string>;
     const { client, dpdp, rows, advance } = await setup(held);
