@@ -36,9 +36,18 @@ export interface InitTable {
   fields: InitField[];
 }
 
+/** A table whose rows belong to a person, though none of its column names look personal: `wallets.user_id` and `balance`. */
+export interface InitUnmappedTable {
+  table: SchemaTable;
+  /** The columns that say whose rows they are, the likeliest first. */
+  links: SchemaColumn[];
+}
+
 /** What `dpdp-kit init` found in a schema, before it's written out as a config. */
 export interface InitPlan {
   tables: InitTable[];
+  /** Tables linked to a person that `init` can't map by itself. The draft lists them in a TODO. */
+  unmapped: InitUnmappedTable[];
   /** `notPersonal` entries, for columns in tables with no subject column. */
   notPersonal: string[];
   /** The schema links to Supabase's `auth.users`, which holds sign-in emails and phone numbers. */
@@ -62,6 +71,8 @@ const personNamed = (column: SchemaColumn) => names(column).some((n) => tokenize
 
 interface Subject {
   column?: SchemaColumn;
+  /** Other columns that point at a person too. */
+  others?: SchemaColumn[];
   todo?: string;
 }
 
@@ -92,6 +103,7 @@ function subjectOf(table: SchemaTable, people: ReadonlySet<string>, schema: Sche
     const all = [byRank[0].name, ...others].join(", ");
     return {
       column: byRank[0],
+      others: byRank.slice(1),
       todo:
         `${table.name} has ${byRank.length} columns pointing at a person (${all}). Check subject is the one whose data these rows are: ` +
         `a person's rows are found by subject alone, so rows that point at them only through ${others.join(" or ")} aren't in their access or erasure requests. ` +
@@ -140,11 +152,11 @@ export function planInit(schema: Schema): InitPlan {
   const tables = schema.tables.filter((t) => !t.name.startsWith(OWN_TABLE_PREFIX));
   const people = peopleTables(schema);
   const { resolve } = tableIndex(schema);
-  const plan: InitPlan = { tables: [], notPersonal: [] };
+  const plan: InitPlan = { tables: [], unmapped: [], notPersonal: [] };
   if (!tableIndex(schema).byName.has("auth.users") && schema.tables.some((t) => t.references?.some((r) => r.table === "auth.users"))) plan.authUsers = true;
   // The people themselves first (users), then what refers to them.
   for (const table of [...tables.filter((t) => people.has(t.name)), ...tables.filter((t) => !people.has(t.name))]) {
-    const { column: subject, todo: subjectTodo } = subjectOf(table, people, schema);
+    const { column: subject, others = [], todo: subjectTodo } = subjectOf(table, people, schema);
     const fields: InitField[] = [];
     for (const column of table.columns) {
       if (column === subject || names(column).some((n) => ID_COLUMNS.has(n))) continue;
@@ -154,7 +166,10 @@ export function planInit(schema: Schema): InitPlan {
       const confirm = guess.confidence === "weak" ? "confirm this is personal data" : undefined;
       fields.push({ column, guess, ...(erase ? { erase } : {}), ...(confirm || todo ? { todo: [confirm, todo].filter(Boolean).join("; ") } : {}) });
     }
-    if (fields.length === 0) continue;
+    if (fields.length === 0) {
+      if (subject) plan.unmapped.push({ table, links: [subject, ...others] });
+      continue;
+    }
     plan.tables.push({ table, ...(subject ? { subject } : {}), ...(subjectTodo ? { subjectTodo } : {}), fields });
     if (!subject) plan.notPersonal.push(...fields.map((f) => `${table.name}.${f.column.name}`));
   }
@@ -202,6 +217,13 @@ function tableLines(t: InitTable): string[] {
   ];
 }
 
+/** One line of the TODO that lists unmapped tables: `- wallets, by user_id: balance, currency`. */
+function unmappedLines({ table, links }: InitUnmappedTable): string[] {
+  const rest = table.columns.filter((c) => !links.includes(c) && !names(c).some((n) => ID_COLUMNS.has(n))).map((c) => c.name);
+  const text = `${table.name}, by ${links.map((c) => c.name).join(" or ")}${rest.length > 0 ? `: ${rest.join(", ")}` : ""}`;
+  return wrap(text, "//   ").map((line, i) => (i === 0 ? line.replace("//   ", "// - ") : line));
+}
+
 export interface InitOptions {
   /** The Data Fiduciary's name, e.g. from package.json. */
   name: string;
@@ -231,7 +253,7 @@ function renderConfig(plan: InitPlan, options: InitOptions): string {
     ` * What personal data you hold, why, and for how long.`,
     ` *`,
     ` * \`dpdp-kit init\` started this${options.schemaPath ? ` from ${options.schemaPath}` : ""}, guessing from column names. Check`,
-    ` * every TODO, then run:`,
+    ` * every TODO, and add the columns it didn't recognise (a balance, a score). Then run:`,
     ` *   ${audit}`,
     ` * The warnings it still shows are what only you can fill in: grievance and DPO contacts, how`,
     ` * people make requests, and your security safeguards. See https://dpdp-kit.js.org/docs/config/`,
@@ -268,6 +290,15 @@ function renderConfig(plan: InitPlan, options: InitOptions): string {
         ],
         "    // ",
       ),
+    );
+  }
+  if (plan.unmapped.length > 0) {
+    out.push(
+      `    // TODO: these tables' rows belong to a person too, but no column name in them looks personal, so`,
+      `    // they aren't mapped, and the audit won't warn about them. What they say about someone (a balance,`,
+      `    // an order) is personal data: map those tables above, or they'll be missing from the person's`,
+      `    // access and erasure requests. If the rows mean nothing without the person, use erase: "rows".`,
+      ...indent(plan.unmapped.flatMap(unmappedLines), "    "),
     );
   }
   for (const t of unlinked) {
@@ -390,6 +421,9 @@ export async function runInit(argv: readonly string[], cwd: string, log: (line: 
     `Wrote ${relative(cwd, out)} from ${schemaPath}: ${fields.length} field(s) in ${plan.tables.filter((t) => t.subject).length} table(s), ${fields.filter((f) => f.todo).length} to check.`,
   ];
   if (unlinked.length > 0) lines.push(`No subject column found for ${unlinked.join(", ")}: see the TODOs.`);
+  if (plan.unmapped.length > 0) {
+    lines.push(`Not mapped, though their rows belong to a person: ${plan.unmapped.map((t) => t.table.name).join(", ")}. See the TODO under data.`);
+  }
   const picked = findConfig(cwd);
   const auditCommand = `npx dpdp-kit audit${picked !== out ? ` --config ${relative(cwd, out)}` : ""} --schema ${schemaPath}`;
   lines.push(`Next: read the TODOs, then run ${auditCommand}`);
