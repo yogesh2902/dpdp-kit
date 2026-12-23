@@ -193,6 +193,67 @@ describe("dpdp-kit init: join tables and accounts linked to users", () => {
   });
 });
 
+describe("dpdp-kit init: tables linked to a person with no personal-looking column", () => {
+  const sql = `
+create table public.wallet_accounts (
+  id uuid primary key,
+  owner_id uuid not null references auth.users (id) on delete cascade,
+  account_name text not null,
+  balance bigint not null
+);
+create table public.wallet_profile (
+  owner_id uuid primary key references auth.users (id) on delete cascade,
+  theme text not null
+);
+create table public.wallet_history (
+  id uuid primary key,
+  owner_id uuid not null references auth.users (id) on delete cascade,
+  account_id uuid not null references public.wallet_accounts (id),
+  balance bigint not null
+);
+create table public.games (
+  id uuid primary key,
+  white_user_id uuid references auth.users (id),
+  black_user_id uuid references auth.users (id),
+  result text
+);
+create table public.likes (user_id uuid not null, primary key (user_id));
+create table public.exchange_rates (id uuid primary key, unit text not null, rate numeric not null);
+create table public.dpdp_requests (id uuid primary key, user_id uuid not null, status text);
+`;
+  const project = () => {
+    const dir = tmp();
+    writeFileSync(join(dir, "schema.sql"), sql);
+    return { dir, file: join(dir, "schema.sql") };
+  };
+
+  it("lists them in a TODO, with the columns that say whose they are and what else they hold", async () => {
+    const { code, out, text } = await generateAndAudit(project().file);
+    expect(text).toContain("// TODO: these tables' rows belong to a person too");
+    expect(text).toContain("    // - wallet_profile, by owner_id: theme\n");
+    expect(text).toContain("    // - wallet_history, by owner_id: account_id, balance\n");
+    expect(text).toContain("    // - games, by white_user_id or black_user_id: result\n");
+    expect(text).toContain("    // - likes, by user_id\n");
+    // Mapped already, about no one, or dpdp-kit's own.
+    expect(text).not.toMatch(/\/\/ - (wallet_accounts|exchange_rates|dpdp_requests)/);
+    expect(text).not.toContain("exchange_rates");
+    // They're comments, so the draft still passes the audit.
+    expect(out).toMatch(/0 error\(s\)/);
+    expect(code).toBe(0);
+  });
+
+  it("names them when the command finishes, and says nothing when there are none", async () => {
+    const { dir } = project();
+    const { code, out } = await run(runInit, ["--schema", "schema.sql"], dir);
+    expect(code).toBe(0);
+    expect(out).toContain("Not mapped, though their rows belong to a person: wallet_profile, wallet_history, games, likes. See the TODO under data.");
+
+    const all: Schema = { tables: [{ name: "users", columns: [{ name: "id" }, { name: "email" }] }] };
+    expect(planInit(all).unmapped).toEqual([]);
+    expect(initConfig(all, { name: "Acme" })).not.toContain("rows belong to a person too");
+  });
+});
+
 describe("dpdp-kit init: nested Mongoose paths", () => {
   it("lists each nested path of a collection with no subject in notPersonal, and the audit accepts them", async () => {
     const { Mongoose } = await import("mongoose");

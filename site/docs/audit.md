@@ -24,6 +24,7 @@ The draft maps every column whose name looks personal, the same way the [drift c
 
 - **One purpose to start**, `account`, with `basis: "consent"` and a TODO description. Which purposes you have, and whether each rests on consent or a legitimate use, is your company's decision. Split it up and change it.
 - **Whose rows they are.** A users, customers or members table uses its own `id`. Other tables use a `user_id`, `customer_id`, `member_id` or `owner_id` column, or a foreign key to the users table. A table with personal columns and none of these is left commented out with a TODO.
+- **Tables it can't map by itself** (since 0.9.3). A table can belong to a person without a column name that looks personal, like `wallets` with `user_id` and `balance`. A TODO under `data` lists each one, with the column that says whose rows they are and what else it holds. Map them yourself, or they'll be missing from the person's access and erasure requests: the audit goes by column names too, so it won't warn about them. Only tables that point at a person directly are listed, so look for ones that don't, such as `order_items` through `orders`.
 - **Clear cases** (phone, email, Aadhaar, date of birth) are mapped with their category. Columns that are personal only sometimes, like `name` or `city`, are mapped with `// TODO: confirm`. In a table with no subject column they go in `notPersonal` with a TODO instead.
 - **Erase settings the column can take**, by the same check the audit runs: `"redact"` for a `NOT NULL` text column, a placeholder per person for a `NOT NULL` email, which is often `UNIQUE` too.
 - **`childSignal: true`** on date of birth and age columns.
@@ -114,7 +115,7 @@ From code, `checkSchema(config, drizzleSchema(schema))` returns the same issues.
 
 With Prisma, the data map can use model and field names or the database's: `table: "User"` and `table: "users"` both work for a model with `@@map("users")`, and so do `phoneNumber` and `phone_number` for a field with `@map("phone_number")`. The same goes for `notPersonal`.
 
-> Matching is by column name, so it can't see personal data hidden inside a JSON column or a vaguely named field. Review those by hand.
+> Matching is by column name, so it can't see personal data hidden inside a JSON column or a vaguely named field, such as a `balance`. Review those by hand.
 
 ## In GitHub Actions
 
