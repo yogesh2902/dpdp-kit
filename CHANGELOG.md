@@ -1,10 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.9.3
+
+**If you started your config with `init`, check what it left out.** Tables that belong to a person could be missing from the draft, and so from their access and erasure requests.
 
 ### Fixed
 
 - **`init` no longer leaves out tables that belong to a person when no column name in them looks personal**, such as `wallets` with `user_id` and `balance`. It skipped them without a word, so the draft could look complete when it wasn't, and those rows would be missing from access and erasure requests. Now a TODO lists each one, with the column that says whose rows they are and what else it holds, and the command names them when it finishes. If you started your config with `init`, run `npx dpdp-kit init --stdout` to see what it left out; your config isn't touched. [Docs](https://dpdp-kit.js.org/docs/audit/#start-with-init).
+
+### Upgrading from 0.9.2
+
+There's no database migration and no change to the API. Only `init` changed, so an existing config keeps working as it is.
 
 ## 0.9.2
 
