@@ -1,13 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
-**Will deleting an account really work?** One new command answers that from your schema, with no config: `npx dpdp-kit check-deletion`.
+**Will deleting an account really work, and did it?** `npx dpdp-kit check-deletion` answers the first from your schema, with no config. `retention.run({ verify: true })` answers the second: it looks for what's left of the person, and saves the result.
 
 ### Added
 
-- **`dpdp-kit check-deletion` shows what your database does when a person's account is deleted.** It reads your Drizzle, Prisma or SQL schema and lists foreign keys that make the deletion fail (`RESTRICT`, or no `ON DELETE` at all), personal data that stays behind (`ON DELETE SET NULL` next to a copied name), other people's rows that `CASCADE` may take too, and rows with no foreign key. It changes nothing and needs no install. `--strict` exits 1 when there's a problem. It can't see your code, so rows you already erase first are listed too. From code: `checkDeletion(schema)`. [Docs](https://dpdp-kit.js.org/docs/audit/#check-what-deleting-an-account-does).
+- **`dpdp-kit check-deletion` shows what your database does when a person's account is deleted.** It reads your Drizzle, Prisma or SQL schema and lists foreign keys that make the deletion fail (`RESTRICT`, or no `ON DELETE` at all), personal data that stays behind (`ON DELETE SET NULL` next to a copied name), other people's rows that `CASCADE` may take too, and rows with no foreign key. It changes nothing and needs no install. `--strict` exits 1 when there's a problem. It can't see your code, so rows you already erase first are listed too. From code: `checkDeletion(schema)`. For Supabase, it also finds SQL functions that delete from `storage.objects`, which [Supabase now refuses](https://github.com/supabase/storage/blob/master/migrations/tenant/0055-prevent-direct-deletes.sql), so the account isn't deleted either, and says that files in Storage stay. [Docs](https://dpdp-kit.js.org/docs/audit/#check-what-deleting-an-account-does).
 - **`audit --schema` warns about tables whose rows belong to a person but aren't in the data map**, such as `wallets` with `user_id` and `balance` (`unmapped-linked-table`). Without this, a table added later went missing from access and erasure requests. Map it, or add `"wallets.*"` to `notPersonal`. The warning doesn't fail `--strict` in 0.10.
+- **Proof after deletion.** `retention.run({ verify: true })` (or `daily({ verify: true })`) follows each account deletion with a search of the data map's tables and files for what's left, including copies of the person's name or email in rows that no longer say whose they are. The result is in `checks`, and one line of it is saved in the `note` of the account's task. `erasure.verify(subjectId)` runs the search at any time. Results name fields and count rows; they never hold the data. It's off unless you ask, because it can be slow on large tables. No database migration. [Docs](https://dpdp-kit.js.org/docs/erasure/#prove-nothing-is-left).
+- **The GitHub Action can run `check-deletion` on pull requests**, with no config: `check: deletion`, or `check: all` for both. The default is still the audit alone. `check-deletion --format github` prints the annotations anywhere else. [Docs](https://dpdp-kit.js.org/docs/audit/#in-github-actions).
+- **The login code tables of better-auth and Auth.js are recognised.** Their `identifier` column holds the email address or phone number a code was sent to, though its name doesn't say so. `check-deletion`, `init` and `audit --schema` (a warning) now do.
+- **`audit --schema` warns when an unmapped table makes erasure fail** (`indirect-rows-block-erase`): `order_items` pointing at `orders` with no `ON DELETE`, so a person's orders can't be deleted. `init` lists tables that belong to a person only through another one.
 
 ### Fixed
 
@@ -17,7 +21,11 @@
 
 ### Upgrading from 0.9.3
 
-There's no database migration and no change to the API. Expect new `unmapped-linked-table` warnings. If you started your config with `init`, look for a table with two people in it that's mapped once, or run `npx dpdp-kit init --stdout` to see the new draft; your config isn't touched.
+There's no database migration, and code that uses dpdp-kit doesn't need to change.
+
+- **`audit --strict` now fails on the warnings added in 0.9**, as 0.9 announced: `erasure-link-lost`, and unmapped `username` and `nickname` columns. Without `--strict` they're still warnings.
+- Expect new `unmapped-linked-table` and `indirect-rows-block-erase` warnings, and one for a login code table's `identifier`. They don't fail `--strict` until 0.11.
+- If you started your config with `init`, look for a table with two people in it that's mapped once, or run `npx dpdp-kit init --stdout` to see the new draft; your config isn't touched.
 
 ## 0.9.3
 
