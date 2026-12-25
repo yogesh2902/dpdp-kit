@@ -34,10 +34,12 @@ It reads the same schemas as [`init`](#start-with-init), changes nothing, and do
 
 - **✖ goes wrong unless your code prevents it**: foreign keys that block the deletion, and personal columns left in rows whose link is cleared.
 - **⚠ depends on what the rows mean**: rows of someone else's that `ON DELETE CASCADE` takes too, rows that point at a person with no foreign key, and personal data with nothing that says whose it is.
-- **It can't see your code.** If you already erase those rows before the account, the line is still there. It also goes by column names, so it misses personal data in free text or JSON, and it doesn't look at files or other services.
+- **Login codes.** better-auth (`verification`) and Auth.js (`VerificationToken`) keep the email address or phone number each code was sent to in a column called `identifier`, with nothing else that says whose it is.
+- **Supabase Storage.** If your SQL uses it, the report says that files stay when the account goes. (Supabase's [guide](https://supabase.com/docs/guides/auth/managing-user-data#deleting-users) says the deletion fails while the person owns files. That was the case until Storage dropped the foreign key.) It also finds functions that run `DELETE FROM storage.objects`: Supabase refuses that, so the whole function fails, account and all.
+- **It can't see your code.** If you already erase those rows before the account, the line is still there. It also goes by column names, so it misses personal data in free text or JSON.
 - SQLite follows foreign keys only when `PRAGMA foreign_keys` is on, and MongoDB has none, so there every linked collection is listed as one your code must cover.
 
-It reports and exits 0. In CI, `--strict` exits 1 when there's a ✖. From code, `checkDeletion(schema)` returns the findings, and `formatDeletionReport()` this text.
+It reports and exits 0. In CI, `--strict` exits 1 when there's a ✖, and the [GitHub Action](#in-github-actions) can run it on every pull request. From code, `checkDeletion(schema)` returns the findings, and `formatDeletionReport()` this text.
 
 To have the deletion done for you, in the right order and with proof, map the data and use [`dpdp.erasure.deleteAccount()`](../erasure/).
 
@@ -62,7 +64,7 @@ The draft maps every column whose name looks personal, the same way the [drift c
 
 - **One purpose to start**, `account`, with `basis: "consent"` and a TODO description. Which purposes you have, and whether each rests on consent or a legitimate use, is your company's decision. Split it up and change it.
 - **Whose rows they are.** A users, customers or members table uses its own `id`. Other tables use a `user_id`, `customer_id`, `member_id` or `owner_id` column, or a foreign key to the users table. A table with personal columns and none of these is left commented out with a TODO.
-- **Tables it can't map by itself** (since 0.9.3). A table can belong to a person without a column name that looks personal, like `wallets` with `user_id` and `balance`. A TODO under `data` lists each one, with the column that says whose rows they are and what else it holds. Map them yourself, or they'll be missing from the person's access and erasure requests. `audit --schema` warns about each until you do (since 0.10). Only tables that point at a person directly are listed, so look for ones that don't, such as `order_items` through `orders`.
+- **Tables it can't map by itself** (since 0.9.3). A table can belong to a person without a column name that looks personal, like `wallets` with `user_id` and `balance`. A TODO under `data` lists each one, with the column that says whose rows they are and what else it holds. Map them yourself, or they'll be missing from the person's access and erasure requests. `audit --schema` warns about each until you do (since 0.10). Tables that belong to a person only through another one, such as `order_items` through `orders`, are listed after them (since 0.10). They can't be mapped, as they have no column with the person's id.
 - **Clear cases** (phone, email, Aadhaar, date of birth) are mapped with their category. Columns that are personal only sometimes, like `name` or `city`, are mapped with `// TODO: confirm`. In a table with no subject column they go in `notPersonal` with a TODO instead.
 - **Erase settings the column can take**, by the same check the audit runs: `"redact"` for a `NOT NULL` text column, a placeholder per person for a `NOT NULL` email, which is often `UNIQUE` too.
 - **`childSignal: true`** on date of birth and age columns.
@@ -117,6 +119,7 @@ It checks both directions:
 
 - **New personal columns nobody mapped.** Columns are recognised by name: phone and email, Aadhaar, PAN, passport and voter ID, date of birth, names, addresses and PIN codes, UPI, IFSC and bank details, IP addresses and device IDs, health, biometric and location data. Clear cases are errors. Columns that are personal only sometimes, like `name`, `username` or `city`, or anything named for a company or branch, are warnings.
 - **Tables that belong to a person but aren't mapped** (since 0.10). `wallets` with `user_id` and `balance` has no personal-looking column, but its rows are still someone's (a warning). Map it, or add `"wallets.*"` to `notPersonal` if the rows say nothing about the person, such as `created_by` on a list of products.
+- **Tables that make erasure fail** (since 0.10). `order_items` belongs to a person only through `orders`, so the data map can't hold it. If its foreign key has no `ON DELETE`, deleting the person's orders fails while they have items (a warning). With `ON DELETE CASCADE` the items go too, and there's nothing to report. Add them to your answers to access requests yourself.
 - **A data map that points at nothing.** Tables or columns that were renamed or dropped.
 - **Erase settings a column can't take.** Erasing a `NOT NULL` column to null, or writing text into a number column. If the whole row should go instead, set [`erase: "rows"`](../erasure/#delete-whole-rows) on the table. See [Erasure](../erasure/).
 - **Foreign keys that break a legal hold.** Account deletion deletes the person's rows but keeps held ones, like invoices kept for GST. A foreign key from the held table to the users table defeats that:
@@ -178,11 +181,23 @@ jobs:
           schema: src/db/schema.ts        # optional: Drizzle, prisma/schema.prisma, Mongoose models or SQL (supabase/migrations)
           # config: dpdp.config.ts        # default: found automatically
           # strict: true                  # fail on warnings too
+          # check: all                    # also check what deleting an account does (0.10)
           # working-directory: apps/api   # for monorepos
 ```
 
-`@v0` follows the latest 0.x release; to pin one, use its tag, e.g. `yogesh2902/dpdp-kit@v0.4.0` (each release is on the [releases page](https://github.com/yogesh2902/dpdp-kit/releases)). The Action runs the dpdp-kit your project installed, falling back to `npx dpdp-kit@latest`. It sets `errors` and `warnings` outputs. Annotations need dpdp-kit 0.2.0 or later; with 0.1.x the check still runs and fails the build, without annotations.
+No config yet? Start with the [deletion check](#check-what-deleting-an-account-does) alone. For SQL and Prisma schemas you don't even need to install anything:
+
+```yaml
+      - uses: actions/checkout@v4
+      - uses: yogesh2902/dpdp-kit@v0
+        with:
+          check: deletion
+          schema: supabase/migrations     # optional: found automatically in the usual places
+          # strict: true                  # fail when there's a problem; by default it only warns
+```
+
+`@v0` follows the latest 0.x release; to pin one, use its tag, e.g. `yogesh2902/dpdp-kit@v0.4.0` (each release is on the [releases page](https://github.com/yogesh2902/dpdp-kit/releases)). The Action runs the dpdp-kit your project installed, falling back to `npx dpdp-kit@latest`. It sets `errors` and `warnings` outputs, and `problems` when the deletion check ran. `check: deletion` and `check: all` need dpdp-kit 0.10. Annotations need dpdp-kit 0.2.0 or later; with 0.1.x the check still runs and fails the build, without annotations.
 
 ## Other CI systems
 
-`npx dpdp-kit audit --format github` prints the same annotation lines anywhere. In any other CI, the plain `audit` command and its exit code are enough to fail a build.
+`npx dpdp-kit audit --format github` prints the same annotation lines anywhere, and so does `check-deletion --format github`. In any other CI, the plain `audit` command and its exit code are enough to fail a build.

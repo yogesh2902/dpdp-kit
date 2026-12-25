@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { type DpdpConfig, erasedValue } from "./config.js";
 import type { DataAccess } from "./data-access.js";
 import { type Duration, durationMs, maxDuration } from "./duration.js";
+import { checkErasure, checkNote, type ErasureCheck, type KnownValue, knownValues } from "./erasure-check.js";
 import type { ErasurePlan } from "./erasure.js";
 import { type FileAccess, personFolder } from "./files.js";
 import { deletionRank } from "./people.js";
@@ -33,6 +34,8 @@ export interface RunReport {
   manual: ErasureTask[];
   /** Tasks cancelled instead of run: the person has come back or consented again. Only when there were any. */
   cancelled?: ErasureTask[];
+  /** With `verify: true`: what was left of each person whose account this run deleted. */
+  checks?: ErasureCheck[];
 }
 
 export interface TaskOptions {
@@ -161,6 +164,8 @@ export interface RunInput {
   limit: number;
   /** A reason not to run this task, which then becomes `cancelled` with it as the note. */
   veto?: (task: ErasureTask) => Promise<string | undefined>;
+  /** After deleting an account, look for what's left of the person. */
+  verify?: boolean;
   /** The purposes that apply to a person now, to check withdrawal and objection tasks against. */
   remaining: (subjectId: string) => Promise<ReadonlySet<string>>;
 }
@@ -244,6 +249,36 @@ export async function runDueTasks(input: RunInput): Promise<RunReport> {
     }
   };
 
+  /** Names and contact details of the people whose accounts this run deletes, until they're checked. Never stored. */
+  const known = new Map<string, KnownValue[]>();
+  const unread = new Map<string, string[]>();
+  const remember = async (task: ErasureTask) => {
+    try {
+      known.set(task.subjectId, [...(known.get(task.subjectId) ?? []), ...(await knownValues(input.config, input.data!, task.table!, task.subjectId))]);
+    } catch {
+      unread.set(task.subjectId, [...(unread.get(task.subjectId) ?? []), task.table!]);
+    }
+  };
+
+  /** Look for what's left once the person's last account row is gone. The deletion is done whatever comes of it. */
+  const check = async (task: ErasureTask): Promise<ErasureTask> => {
+    const { subjectId } = task;
+    try {
+      const tasks = await input.store.listTasks({ subjectId });
+      if (tasks.some((t) => t.id !== task.id && rank(t) > 0 && (isRunnable(t, when) || t.status === "running"))) return task;
+      const found = await checkErasure({ config: input.config, data: input.data!, files: input.files, tasks, subjectId, known: known.get(subjectId) ?? [], now: input.now });
+      const missed = unread.get(subjectId) ?? [];
+      const result = missed.length > 0 ? { ...found, ok: false, unchecked: [...new Set([...found.unchecked, ...missed])] } : found;
+      known.delete(subjectId);
+      (report.checks ??= []).push(result);
+      const noted = { ...task, note: checkNote(result) };
+      await input.store.updateTask(noted);
+      return noted;
+    } catch {
+      return task;
+    }
+  };
+
   const run = async (listed: ErasureTask): Promise<void> => {
     if (tried.has(listed.id)) return;
     tried.add(listed.id);
@@ -270,9 +305,11 @@ export async function runDueTasks(input: RunInput): Promise<RunReport> {
         return;
       }
       if (rank(task) > 0) await catchUp(task);
+      const last = input.verify === true && rank(task) > 0;
+      if (last) await remember(task);
       const result = await carryOut(task, input);
       const { lastError: _, claimedAt: __, ...rest } = task;
-      const finished: ErasureTask = result.manual
+      let finished: ErasureTask = result.manual
         ? { ...rest, status: "manual", attempts }
         : {
             ...rest,
@@ -282,6 +319,7 @@ export async function runDueTasks(input: RunInput): Promise<RunReport> {
             ...(result.affected !== undefined ? { affected: result.affected } : {}),
           };
       await input.store.updateTask(finished);
+      if (last) finished = await check(finished);
       (result.manual ? report.manual : report.done).push(finished);
     } catch (err) {
       const { claimedAt: _, ...rest } = task;

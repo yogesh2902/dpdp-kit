@@ -335,6 +335,17 @@ describe("dpdp-kit init: rows several people share", () => {
     expect(unclear.entries.slice(1)).toEqual([["chats", "sender_id", "phone", undefined]]);
   });
 
+  it("lists tables that belong to a person only through another", async () => {
+    const { errors, text } = await draft(`${users}
+      CREATE TABLE orders (id text PRIMARY KEY, user_id text REFERENCES users (id) ON DELETE CASCADE, address text);
+      CREATE TABLE order_items (id text PRIMARY KEY, order_id text REFERENCES orders (id) ON DELETE CASCADE, quantity int);
+      CREATE TABLE products (id text PRIMARY KEY, title text, created_by text REFERENCES users (id) ON DELETE SET NULL);
+      CREATE TABLE prices (id text PRIMARY KEY, product_id text REFERENCES products (id), amount int);`);
+    expect(errors).toEqual([]);
+    expect(text).toContain("// - order_items, through orders");
+    expect(text).not.toContain("prices, through"); // created_by says who added a product, not whose it is
+  });
+
   it("splits by column names alone when there are no foreign keys", async () => {
     const { entries, errors } = await draft("CREATE TABLE games (id text PRIMARY KEY, white_user_id text, white_name text, black_user_id text, black_name text);");
     expect(errors).toEqual([]);

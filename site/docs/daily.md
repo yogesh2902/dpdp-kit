@@ -30,6 +30,13 @@ Pass review options through:
 await dpdp.daily({ review: { maxSubjects: 200, ignoreActors: ["job:crm-sync"] } });
 ```
 
+Add `verify: true` to look for [what's left](../erasure/#prove-nothing-is-left) of each person whose account the run deletes. `startDaily()` takes it too:
+
+```ts
+const report = await dpdp.daily({ verify: true });
+if (report.retention?.checks?.some((c) => !c.ok)) alert(report.retention.checks);
+```
+
 ## Schedule it
 
 ### In-process, no dependencies

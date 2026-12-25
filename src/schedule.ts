@@ -11,6 +11,8 @@ export interface StartDailyOptions {
    * happens, and its access review starts where the last successful one ended (up to a week back).
    */
   onError?: (error: unknown) => void;
+  /** Look for what's left of each person whose account the run deletes. See `retention.run()`. */
+  verify?: boolean;
   /** Clock, for tests. */
   now?: () => Date;
 }
@@ -66,7 +68,7 @@ export function startDaily<P extends string>(dpdp: Dpdp<P>, options: StartDailyO
     running = (async () => {
       try {
         const catchUp = reviewedUntil && now().getTime() - Date.parse(reviewedUntil) <= MAX_CATCH_UP_MS ? reviewedUntil : undefined;
-        const report = await dpdp.daily(catchUp ? { review: { from: catchUp } } : {});
+        const report = await dpdp.daily({ ...(catchUp ? { review: { from: catchUp } } : {}), ...(options.verify ? { verify: true } : {}) });
         if (report.review) reviewedUntil = report.review.to;
         for (const failure of report.errors ?? []) onError(failure.error);
         await options.onReport?.(report);

@@ -3,7 +3,7 @@ import { type DpdpConfig, type EraseWith, REDACTED, type TableDef } from "./conf
 import { durationMs, isDuration } from "./duration.js";
 import { planErasure } from "./erasure.js";
 import { deletionRank, peopleTables, subjectOf } from "./people.js";
-import { guessPersonal, type PersonalGuess } from "./personal.js";
+import { guessPersonal, type PersonalGuess, tokenize } from "./personal.js";
 import { tasksFromPlan } from "./retention.js";
 
 /** A column as your ORM sees it: its database name, and the property name in code if different. */
@@ -56,6 +56,17 @@ export interface Schema {
    * outside your SQL, so the drift check doesn't look for it. `public.profiles` names `profiles`.
    */
   schemas?: readonly string[];
+  /** From `sqlSchema()`: the SQL uses Supabase Storage, so people may have files in it. */
+  supabaseStorage?: SupabaseStorageUse;
+}
+
+export interface SupabaseStorageUse {
+  /** Functions that delete rows of `storage.objects` or `storage.buckets` with SQL, which Supabase refuses. */
+  sqlDeletes: readonly {
+    function: string;
+    /** Every table the function deletes from, `storage.objects` included. */
+    tables: readonly string[];
+  }[];
 }
 
 /**
@@ -154,6 +165,17 @@ function checkEraseAgainstColumn(erase: EraseWith | undefined, column: SchemaCol
 }
 
 /**
+ * `identifier` in the table where better-auth (`verification`) and Auth.js (`VerificationToken`)
+ * keep login codes: the email address or phone number a code was sent to, with nothing else that
+ * says whose it is.
+ */
+export function isLoginIdentifier(table: SchemaTable, column: SchemaColumn): boolean {
+  if (tokenize(column.name).join(" ") !== "identifier") return false;
+  const named = [table.name, table.key ?? ""].some((n) => /(^| )verifications?( tokens?)?$/.test(tokenize(n.slice(n.lastIndexOf(".") + 1)).join(" ")));
+  return named && table.columns.some((c) => /^(expires?|expiry|expiration)$/.test(tokenize(c.name)[0] ?? ""));
+}
+
+/**
  * Whether a column looks personal, by its name, unless the schema says otherwise:
  * - a foreign key to another table's row isn't what its name says: `reports.photo_id` is a
  *   photo's id, not a photo. A link to a people table (`users`, `auth.users`, or a table whose
@@ -171,7 +193,7 @@ export function guessColumn(
   resolve: (name: string) => string = (name) => name,
 ): PersonalGuess | undefined {
   const guess = strongest(guessPersonal(column.name), column.key ? guessPersonal(column.key) : undefined);
-  if (!guess) return undefined;
+  if (!guess) return isLoginIdentifier(table, column) ? { category: "contact", confidence: "weak", matched: "identifier", since: "0.10" } : undefined;
   if (column.type === "boolean" && (guess.category === "contact" || guess.category === "identity")) return undefined;
   if ((table.references ?? []).some((r) => r.columns.includes(column.name) && !people.has(resolve(r.table)))) return undefined;
   return guess;
@@ -294,6 +316,54 @@ export function checkSchema(config: DpdpConfig<string>, schema: Schema): Issue[]
   // 4. Deleting an account mustn't delete held rows, or lose track of rows still to be erased.
   issues.push(...checkAccountReferences(config, byName, outside));
 
+  // 5. Rows of an unmapped table can make erasing a mapped one fail.
+  issues.push(...checkIndirectRows(config, schema, byName, people, new Set([...mapped.keys(), ...[...ignoredTables].map((t) => t.name)])));
+
+  return issues;
+}
+
+/**
+ * Tables that belong to a person only through another table: `order_items` through `orders`. They
+ * have no column with the person's id, so the data map can't hold them. When `orders` rows are
+ * erased by deleting them, a foreign key without ON DELETE CASCADE or SET NULL makes that fail while
+ * a row points at them. With CASCADE they go too, so there's nothing to say.
+ */
+function checkIndirectRows(config: DpdpConfig<string>, schema: Schema, byName: Map<string, SchemaTable>, people: ReadonlySet<string>, known: ReadonlySet<string>): Issue[] {
+  const resolve = (name: string) => byName.get(name)?.name ?? name;
+  /** Tables whose rows go when a person's data is erased, each with the mapped table it goes with. */
+  const goes = new Map<string, string>();
+  for (const def of Object.values(config.data ?? {})) {
+    const name = byName.get(def.table)?.name;
+    if (name && !people.has(name) && (!def.legalHold || def.legalHold.then === "delete")) goes.set(name, name);
+  }
+  const others = schema.tables.filter((t) => !t.view && !t.name.startsWith(OWN_TABLE_PREFIX) && !known.has(t.name) && !people.has(t.name) && !subjectOf(t, people, schema).column);
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const t of others) {
+      const parent = goes.has(t.name) ? undefined : (t.references ?? []).find((r) => r.onDelete === "cascade" && goes.has(resolve(r.table)));
+      if (!parent) continue;
+      goes.set(t.name, goes.get(resolve(parent.table))!);
+      changed = true;
+    }
+  }
+  const issues: Issue[] = [];
+  for (const t of others) {
+    if (goes.has(t.name)) continue;
+    const ref = (t.references ?? []).find((r) => goes.has(resolve(r.table)) && (r.onDelete === undefined || r.onDelete === "no action" || r.onDelete === "restrict"));
+    if (!ref) continue;
+    const target = resolve(ref.table);
+    const root = goes.get(target)!;
+    const columns = ref.columns.join(", ");
+    issues.push({
+      level: "warning",
+      code: "indirect-rows-block-erase",
+      path: `schema.${t.name}.${ref.columns.join(",")}`,
+      message:
+        `${t.name}.${columns} references ${target} (ON DELETE ${(ref.onDelete ?? "no action").toUpperCase()}), so erasing a person's ${root} rows fails while ${t.name} rows point at ${target === root ? "them" : `the ${target} rows that go with them`}. ` +
+        `Use ON DELETE CASCADE if they should go too, or SET NULL if they say nothing about the person. If your code deletes them first, add "${t.name}.*" to \`notPersonal\`.`,
+      since: "0.10",
+    });
+  }
   return issues;
 }
 

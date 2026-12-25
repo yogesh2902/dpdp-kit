@@ -45,6 +45,7 @@ import type { DpdpConfig } from "./config.js";
 import type { DataAccess } from "./data-access.js";
 import { type Duration, durationMs } from "./duration.js";
 import { type ErasurePlan, planErasure } from "./erasure.js";
+import { checkErasure, type ErasureCheck } from "./erasure-check.js";
 import { type EvidenceReport, gapsOf, requestStats, staticEvidence } from "./evidence.js";
 import {
   type ActivityRow,
@@ -267,6 +268,8 @@ export interface Dpdp<P extends string> {
       maxSubjects?: number;
       ignoreActors?: readonly string[];
     };
+    /** Look for what's left of each person whose account the run deletes. See `retention.run()`. */
+    verify?: boolean;
   }): Promise<DailyReport>;
   readonly consent: {
     /** Record that the person agreed to these consent purposes. */
@@ -332,13 +335,25 @@ export interface Dpdp<P extends string> {
     schedule(plan: ErasurePlan): Promise<ErasureTask[]>;
     /** Plan and schedule erasure for a deleted account. */
     deleteAccount(subjectId: string): Promise<{ plan: ErasurePlan; tasks: ErasureTask[] }>;
+    /**
+     * Look for what's left of a person in the data map's tables and files, once their erasure ran.
+     * The result names fields and counts rows, and never holds the data. Rows that lost their link
+     * to the person (`ON DELETE SET NULL`) are found only by what they hold, so pass values you
+     * know: `{ known: { "users.email": "asha@example.in" } }`. `retention.run({ verify: true })`
+     * does that by itself, as it deletes the account.
+     */
+    verify(subjectId: string, input?: { known?: Readonly<Record<string, string>> }): Promise<ErasureCheck>;
   };
   readonly retention: {
     /**
      * Carry out every due erasure task: null out or delete rows through `data`, and call processor
      * hooks. Run it on a schedule (a daily cron is plenty). Safe to run from several processes.
+     *
+     * With `verify`, each deleted account is followed by a search for what's left of the person:
+     * see `checks` in the report, and the `note` on the account's task. It reads each name and
+     * contact column in the data map, so it can be slow on large tables without an index on them.
      */
-    run(input?: { limit?: number }): Promise<RunReport>;
+    run(input?: { limit?: number; verify?: boolean }): Promise<RunReport>;
     tasks(filter?: TaskFilter): Promise<ErasureTask[]>;
     /** Mark a `manual` or `failed` task as handled by a person. */
     markDone(taskId: string, note: string): Promise<ErasureTask>;
@@ -1004,7 +1019,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
       };
       if (isDpdpStore(store)) {
         await step("retention", async () => {
-          report.retention = await api.retention.run();
+          report.retention = await api.retention.run(input.verify ? { verify: true } : {});
         });
         await step("rights", async () => {
           report.overdueRequests = await api.rights.list({ overdue: true });
@@ -1226,6 +1241,24 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
         if ((config.children || config.inactivity) && isSubjectStore(store)) await store.deleteSubject(subjectId);
         return { plan, tasks };
       },
+
+      async verify(subjectId, input = {}) {
+        checkSubject(subjectId);
+        const known = Object.entries(input.known ?? {}).map(([field, value]) => ({ field, value }));
+        const unknown = known.filter((k) => k.field.startsWith("files.") || resolveFields(config, [k.field]).unknown.length > 0 || !/^[^.]+\.(?!\*$)/.test(k.field));
+        if (unknown.length > 0) {
+          throw new DpdpError("unknown-field", `Not in the data map: ${unknown.map((k) => JSON.stringify(k.field)).join(", ")}. Use keys like "users.email".`);
+        }
+        return checkErasure({
+          config,
+          data: dataAccess(),
+          files: options.files,
+          tasks: await fullStore("Checking an erasure").listTasks({ subjectId }),
+          subjectId,
+          known: known.filter((k) => typeof k.value === "string" && k.value.trim() !== ""),
+          now: nowIso(),
+        });
+      },
     },
 
     retention: {
@@ -1240,6 +1273,7 @@ export function createDpdp<const P extends string>(options: DpdpOptions<P>): Dpd
           processors: processorHooks,
           now: nowIso(),
           limit: input.limit ?? 500,
+          ...(input.verify ? { verify: true } : {}),
         });
         emit("retention.ran", { report });
         return report;

@@ -465,7 +465,12 @@ function readTableConstraint(c: Cursor, table: Table): boolean {
 export function sqlSchema(sql: string): Schema {
   const tables = new Map<string, Table>();
   const schemas = new Set(["public"]);
+  let storage = false;
+  /** The tables each function deletes from, as last defined. */
+  const functionDeletes = new Map<string, string[]>();
   for (const tokens of statements(sql)) {
+    storage ||= tokens.some((_, i) => isStorageTable(tokens, i));
+    readFunction(new Cursor(tokens), functionDeletes);
     const c = new Cursor(tokens);
     if (c.accept("create", "schema")) {
       c.accept("if", "not", "exists");
@@ -484,7 +489,45 @@ export function sqlSchema(sql: string): Schema {
       (t): SchemaTable => ({ name: t.name, columns: t.columns, ...(t.refs.length > 0 ? { references: t.refs.map((r) => r.ref) } : {}) }),
     ),
     schemas: [...schemas],
+    ...(storage || [...functionDeletes.values()].some((d) => d.some(inStorage))
+      ? { supabaseStorage: { sqlDeletes: [...functionDeletes].filter(([, d]) => d.some(inStorage)).map(([name, d]) => ({ function: name, tables: d })) } }
+      : {}),
   };
+}
+
+const inStorage = (table: string) => table === "storage.objects" || table === "storage.buckets";
+
+/** Whether the tokens at `i` name one of Supabase Storage's tables: `storage.objects`. */
+function isStorageTable(tokens: readonly Token[], i: number): boolean {
+  const [a, dot, b] = [tokens[i], tokens[i + 1], tokens[i + 2]];
+  return a?.t === "id" && a.v === "storage" && dot?.t === "p" && dot.v === "." && b?.t === "id" && (b.v === "objects" || b.v === "buckets");
+}
+
+/** Note which tables a function's body deletes from. The last definition counts, and a dropped one doesn't. */
+function readFunction(c: Cursor, found: Map<string, string[]>) {
+  if (c.accept("drop", "function")) {
+    c.accept("if", "exists");
+    found.delete(tableName(c.qualified()));
+    return;
+  }
+  if (!c.accept("create")) return;
+  c.accept("or", "replace");
+  if (!c.accept("function") && !c.accept("procedure")) return;
+  const name = tableName(c.qualified());
+  const deletes = new Set<string>();
+  // Its body is the longest string: the others are options such as LANGUAGE 'plpgsql'.
+  const [body] = c.tokens.filter((t) => t.t === "str").sort((a, b) => b.v.length - a.v.length);
+  for (const tokens of body ? statements(body.v) : []) {
+    for (let i = 0; i + 2 < tokens.length; i++) {
+      const [del, from] = [tokens[i]!, tokens[i + 1]!];
+      if (del.t !== "id" || del.v !== "delete" || from.t !== "id" || from.v !== "from") continue;
+      const at = new Cursor(tokens.slice(i + 2));
+      at.accept("only");
+      deletes.add(tableName(at.qualified()));
+    }
+  }
+  if (deletes.size > 0) found.set(name, [...deletes]);
+  else found.delete(name);
 }
 
 function createTable(c: Cursor, tables: Map<string, Table>) {

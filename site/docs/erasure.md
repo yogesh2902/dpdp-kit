@@ -117,6 +117,42 @@ games_black: {
 
 It still waits for `minimumRetention`. The id columns keep the person's id unless the foreign key clears it, so use `ON DELETE SET NULL` on them.
 
+## Prove nothing is left
+
+New in 0.10. An erasure task that's `done` says a statement ran. It doesn't say nothing was missed: a copy of someone's name can sit in a row that an earlier `ON DELETE SET NULL` cut loose. Ask the runner to look:
+
+```ts
+const report = await dpdp.retention.run({ verify: true });   // or dpdp.daily({ verify: true })
+report.checks;
+// [{ subjectId: "u1", checkedAt: "2027-12-27T03:00:00.000Z", ok: false,
+//    left:      [{ field: "games_white.white_name", count: 2, linked: false }],
+//    waiting:   [{ kind: "erase-fields", status: "pending", table: "invoices", dueAt: "2034-12-24T…" }],
+//    unchecked: [] }]
+```
+
+Just before it deletes an account, it reads the person's names and contact details into memory. Once the account is gone, it looks in every table and folder in the data map for:
+
+- **rows that still point at the person** (`linked: true`) and hold anything but the erased value;
+- **rows that point at no one** (`linked: false`) and hold the same name, email address or phone number. A row that points at someone else is theirs, so another Asha's rows don't count;
+- **files** in the person's folders.
+
+What a legal hold still keeps is in `waiting`, not in `left`. One line of the result is saved as the `note` on the account's task, so `retention.tasks({ subjectId })` shows it later: `Checked 2027-12-27T03:00:00.000Z: nothing left; 1 task(s) still to come`.
+
+**The data itself is never recorded.** Results name fields and count rows. The values stay in memory until the check is done, and a database error is reported only as the field that couldn't be searched, because its message can quote the data.
+
+Check a person at any time with `erasure.verify()`. The account is gone by then, so pass what you know, such as the address they wrote from:
+
+```ts
+await dpdp.erasure.verify("u1", { known: { "users.email": "asha@example.in" } });
+```
+
+What it can't tell you:
+
+- **Only the data map is searched.** Tables that aren't mapped, free text, backups, logs and your processors' copies aren't. `audit --schema` finds unmapped tables.
+- **Only exact copies match**: not `Asha@Example.in` for `asha@example.in`, and not fields with `protect`, whose stored value differs each time.
+- **It takes time.** Each name and contact column is searched by value, which reads the whole table unless the column has an index. That's why it's off by default.
+- **An account under a legal hold isn't deleted**, so the runner doesn't check it. Use `erasure.verify()`.
+
 ## Processor hooks
 
 Tell third parties to stop, and later to erase:

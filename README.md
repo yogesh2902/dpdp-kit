@@ -44,7 +44,7 @@ Each problem shows up on the pull request where it was made. The [full workflow]
 
 - **Data map and CI.** One typed `dpdp.config.ts` says why you hold each piece of personal data; a misspelt purpose is a type error. `audit --schema` fails the build when a new column looks personal but has no purpose, or the map points at a column that's gone. [Audit and CI](https://dpdp-kit.js.org/docs/audit/)
 - **Consent and notices.** Each person's grants and withdrawals form a hash chain that shows tampering, with the notice version and language they saw. The Rule 3 notice is built from the config, in English and the Eighth Schedule languages you supply, and saved as proof. [Consent](https://dpdp-kit.js.org/docs/consent/) · [Notices](https://dpdp-kit.js.org/docs/notices/) · [Objections](https://dpdp-kit.js.org/docs/objections/)
-- **Rights and erasure.** Access, correction, erasure, grievances and nominees (Sections 11–14), each with a due date. Withdrawals and account deletions become erasure plans that respect legal holds and the one-year rule (Rule 8(3)); a retention runner carries them out and tells your processors. [Rights](https://dpdp-kit.js.org/docs/rights/) · [Erasure](https://dpdp-kit.js.org/docs/erasure/)
+- **Rights and erasure.** Access, correction, erasure, grievances and nominees (Sections 11–14), each with a due date. Withdrawals and account deletions become erasure plans that respect legal holds and the one-year rule (Rule 8(3)); a retention runner carries them out, tells your processors, and can look for anything left afterwards. [Rights](https://dpdp-kit.js.org/docs/rights/) · [Erasure](https://dpdp-kit.js.org/docs/erasure/)
 - **Children's data (new in 0.7).** A child's own consent doesn't count. Only the consents of their linked guardian count, once your `verifyGuardian()` check has passed, and the kit records how and when it was checked. Tracking and targeted advertising are refused for children (Section 9(3)), with the Fourth Schedule exemptions per purpose. Age and guardian consent screens for React and React Native. [Children's data](https://dpdp-kit.js.org/docs/children/)
 - **Inactivity erasure (new in 0.7).** For the e-commerce, online gaming and social media platforms in the Third Schedule: track when each person was last active, draft the warning for you to send, and erase once three years without activity have passed and the warning is at least 48 hours old, never without a recorded warning (Rule 8(1)–(2)). [Inactivity erasure](https://dpdp-kit.js.org/docs/inactivity/)
 - **Security, breaches and evidence.** An access log with a daily review and a year's retention (Rule 6); encryption, tokens and masking for Aadhaar, PAN and other identifiers; breach records with the Board's 72-hour report (Section 8(6), Rule 7); and one evidence report of all of it. [Security](https://dpdp-kit.js.org/docs/security/) · [Breaches](https://dpdp-kit.js.org/docs/breaches/) · [Evidence](https://dpdp-kit.js.org/docs/evidence/)
@@ -208,6 +208,7 @@ jobs:
           schema: src/db/schema.ts        # optional: Drizzle, prisma/schema.prisma, Mongoose models or SQL (supabase/migrations)
           # config: dpdp.config.ts        # default: found automatically
           # strict: true                  # fail on warnings too
+          # check: all                    # also check what deleting an account does; "deletion" needs no config
           # working-directory: apps/api   # for monorepos
 ```
 
@@ -275,7 +276,7 @@ await dpdp.erasure.plan(userId, { reason: "account-deletion" });
 `withdraw()` schedules the plan as dated tasks, and `erasure.deleteAccount(userId)` plans and schedules an account deletion. Then run the retention runner on a schedule; once a day is plenty:
 
 ```ts
-const report = await dpdp.retention.run();   // { done, failed, manual }
+const report = await dpdp.retention.run();   // { done, failed, manual }; add { verify: true } to check nothing is left
 ```
 
 | Task | When it runs | What it does |
@@ -643,7 +644,7 @@ Section 6(10) puts the burden on you: if consent is questioned in a proceeding, 
 | **v0.7.0** | **`dpdp-kit init`** writes a starter config from your schema; **children's data** (Section 9, Rules 10–12): guardian consent checked by your own `verifyGuardian()`, no tracking or targeted advertising, age and guardian screens for React and React Native; **inactivity erasure** (Rule 8(1)–(2), Third Schedule) with the 48-hour warning; a `dpdp_subjects` table for per-person status |
 | **v0.8.0** | **Supabase and plain SQL**: `audit --schema` and `init` read `.sql` files, and a [Supabase guide](https://dpdp-kit.js.org/docs/supabase/); **`adultsOnly`** for services that refuse anyone under 18; docs checked against the Gazette texts |
 | **v0.9.0** | **Files in Supabase Storage and S3** erased with the person's data; **`erase: "rows"`** for tables whose rows mean nothing without the person; consenting again stops an earlier erasure; the runtime in **Supabase Edge Functions** and Deno |
-| **v0.10.0** | **`dpdp-kit check-deletion`**: what deleting an account does to your database, with no config; `init` maps rows several people share once per person; `audit --schema` warns about unmapped tables linked to a person |
+| **v0.10.0** | **`dpdp-kit check-deletion`**: what deleting an account does to your database, with no config, on the command line and in the GitHub Action; **proof after deletion** with `retention.run({ verify: true })`; `init` maps rows several people share once per person; `audit --schema` warns about unmapped tables linked to a person |
 | later | Erasure in caches, search indexes and logs, Consent Manager interop (Sections 6(7)–6(9), Rule 4) |
 
 ## When the Rules apply
