@@ -1,7 +1,10 @@
 // Runs the built package (dist/) the way users will: ESM import, require(), and the CLI.
 // CI runs this on the oldest Node version the package supports.
 import { execFileSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const fail = (msg) => {
   console.error(`✖ ${msg}`);
@@ -244,4 +247,32 @@ console.log("✔ dpdp-kit/prisma + dpdp-kit/postgres");
   if (typeof mongoStore(() => undefined).insert !== "function" || typeof mongoData(() => undefined).read !== "function") fail("mongo store shape");
 }
 console.log("✔ dpdp-kit/mongodb");
+
+// 10. Through npx, dpdp-kit sits in npx's cache with only its own dependencies, and drizzle-orm is in
+// the project: check-deletion and init still read the project's Drizzle schema.
+{
+  const dir = mkdtempSync(join(tmpdir(), "dpdp-kit-npx-"));
+  const cached = join(dir, "cache", "node_modules", "dpdp-kit");
+  mkdirSync(cached, { recursive: true });
+  mkdirSync(join(dir, "app", "node_modules"), { recursive: true });
+  cpSync("dist", join(cached, "dist"), { recursive: true });
+  cpSync("package.json", join(cached, "package.json"));
+  symlinkSync(realpathSync("node_modules/jiti"), join(dir, "cache", "node_modules", "jiti"), "junction");
+  symlinkSync(realpathSync("node_modules/drizzle-orm"), join(dir, "app", "node_modules", "drizzle-orm"), "junction");
+  writeFileSync(join(dir, "app", "package.json"), '{ "type": "module" }');
+  writeFileSync(
+    join(dir, "app", "schema.ts"),
+    `import { pgTable, text } from "drizzle-orm/pg-core";
+export const users = pgTable("users", { id: text("id").primaryKey(), email: text("email") });
+export const posts = pgTable("posts", { id: text("id").primaryKey(), userId: text("user_id").references(() => users.id) });
+`,
+  );
+  const run = (...args) => execFileSync(process.execPath, [join(cached, "dist", "cli.js"), ...args, "--schema", "schema.ts"], { cwd: join(dir, "app"), encoding: "utf8" });
+  const report = run("check-deletion");
+  if (!report.includes("posts.user_id references users (ON DELETE NO ACTION)")) fail(`check-deletion through npx:\n${report}`);
+  const draft = run("init", "--stdout");
+  if (!draft.includes('table: "users"')) fail(`init through npx:\n${draft}`);
+  rmSync(dir, { recursive: true, force: true });
+}
+console.log("✔ dpdp-kit check-deletion and init through npx, with a Drizzle schema");
 console.log(`All smoke checks passed on Node ${process.version}`);

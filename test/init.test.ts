@@ -2,9 +2,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { PGlite } from "@electric-sql/pglite";
 import { describe, expect, it } from "vitest";
 import { audit } from "../src/audit.js";
+import { DPDP_DDL } from "../src/drizzle.js";
+import { createDpdp, sqlSchema } from "../src/index.js";
 import { initConfig, planInit, runInit } from "../src/init.js";
+import { postgresData, postgresStore } from "../src/postgres.js";
 import { loadConfig, loadSchema, runAudit } from "../src/run-audit.js";
 import { checkSchema, type Schema } from "../src/schema-check.js";
 
@@ -251,6 +255,93 @@ create table public.dpdp_requests (id uuid primary key, user_id uuid not null, s
     const all: Schema = { tables: [{ name: "users", columns: [{ name: "id" }, { name: "email" }] }] };
     expect(planInit(all).unmapped).toEqual([]);
     expect(initConfig(all, { name: "Acme" })).not.toContain("rows belong to a person too");
+  });
+});
+
+describe("dpdp-kit init: rows several people share", () => {
+  const users = "CREATE TABLE users (id text PRIMARY KEY, email text);";
+  const games = (action: string) => `${users}
+    CREATE TABLE games (id text PRIMARY KEY, white_user_id text REFERENCES users (id) ${action}, white_name text NOT NULL,
+      black_user_id text REFERENCES users (id) ${action}, black_name text NOT NULL);`;
+  const draft = async (sql: string) => {
+    const schema = sqlSchema(sql);
+    const text = initConfig(schema, { name: "Acme" });
+    const config = await loadConfig(save(text));
+    const issues = [...audit(config), ...checkSchema(config, schema)];
+    const entries = Object.entries(config.data).map(([key, d]) => [key, d.subject, Object.keys(d.fields).join(), d.legalHold?.keep]);
+    return { text, config, issues, entries, errors: issues.filter((i) => i.level === "error") };
+  };
+
+  it("maps a game once per player, and deleting one player keeps the other's game", async () => {
+    const { config, entries, errors, text } = await draft(games("ON DELETE SET NULL"));
+    expect(errors).toEqual([]);
+    expect(entries).toEqual([
+      ["users", "id", "email", undefined],
+      ["games_white", "white_user_id", "white_name", "0d"],
+      ["games_black", "black_user_id", "black_name", "0d"],
+    ]);
+    expect(text.match(/mapped once for each/g)).toHaveLength(1);
+
+    const pg = new PGlite();
+    const query = async (sql: string, params: readonly unknown[]) => (await pg.query<Record<string, unknown>>(sql, [...params])).rows;
+    await pg.exec(`${DPDP_DDL} ${games("ON DELETE SET NULL")}
+      INSERT INTO users VALUES ('a', 'a@example.in'), ('b', 'b@example.in');
+      INSERT INTO games VALUES ('g1', 'a', 'Asha', 'b', 'Bala'), ('g2', 'b', 'Bala', 'a', 'Asha');`);
+    let now = Date.parse("2026-12-26T10:00:00.000Z");
+    const dpdp = createDpdp({ config, store: postgresStore(query), data: postgresData(query), now: () => new Date(now) });
+    await dpdp.erasure.deleteAccount("a");
+    now += 366 * 24 * 60 * 60 * 1000;
+    expect((await dpdp.retention.run()).failed).toEqual([]);
+    expect((await pg.query("SELECT white_name, black_name FROM games ORDER BY id")).rows).toEqual([
+      { white_name: "[erased]", black_name: "Bala" },
+      { white_name: "Bala", black_name: "[erased]" },
+    ]);
+    expect((await pg.query("SELECT id FROM users")).rows).toEqual([{ id: "b" }]);
+    await pg.close();
+  });
+
+  it("maps the student's session by user_id, and the reviewer's name by reviewed_by", async () => {
+    const { entries, errors, text } = await draft(`${users}
+      CREATE TABLE sessions (id text PRIMARY KEY, user_id text REFERENCES users (id) ON DELETE CASCADE, phone text,
+        reviewed_by text REFERENCES users (id) ON DELETE SET NULL, reviewed_by_name text, moderator_id text REFERENCES users (id) ON DELETE SET NULL);`);
+    // Deleting the student deletes the session, as its own entry says, so that's no broken hold.
+    expect(errors).toEqual([]);
+    expect(entries.slice(1)).toEqual([
+      ["sessions", "user_id", "phone", undefined],
+      ["sessions_reviewed_by", "reviewed_by", "reviewed_by_name", "0d"],
+    ]);
+    expect(text.replace(/\n\s*\/\/ /g, " ")).toContain("only through moderator_id aren't in that person's access or erasure requests");
+  });
+
+  it("asks about a column that could be either person's", async () => {
+    const { entries, errors, text } = await draft(`${users}
+      CREATE TABLE deals (id text PRIMARY KEY, buyer_id text REFERENCES users (id) ON DELETE SET NULL, buyer_name text,
+        seller_id text REFERENCES users (id) ON DELETE SET NULL, seller_name text, phone text);`);
+    expect(errors).toEqual([]);
+    expect(entries.slice(1)).toEqual([
+      ["deals_buyer", "buyer_id", "buyer_name,phone", "0d"],
+      ["deals_seller", "seller_id", "seller_name", "0d"],
+    ]);
+    expect(text).toContain("// TODO: check this is about the person in buyer_id");
+  });
+
+  it("keeps one entry when the database deletes the row with either person, or the names don't say", async () => {
+    const cascade = await draft(games("ON DELETE CASCADE"));
+    expect(cascade.errors).toEqual([]);
+    expect(cascade.entries.slice(1)).toEqual([["games", "white_user_id", "white_name,black_name", undefined]]);
+    expect(cascade.text).toContain("games has 2 columns pointing at a person");
+    const unclear = await draft(`${users} CREATE TABLE chats (id text PRIMARY KEY, sender_id text REFERENCES users (id) ON DELETE SET NULL, receiver_id text REFERENCES users (id) ON DELETE SET NULL, phone text);`);
+    expect(unclear.errors).toEqual([]);
+    expect(unclear.entries.slice(1)).toEqual([["chats", "sender_id", "phone", undefined]]);
+  });
+
+  it("splits by column names alone when there are no foreign keys", async () => {
+    const { entries, errors } = await draft("CREATE TABLE games (id text PRIMARY KEY, white_user_id text, white_name text, black_user_id text, black_name text);");
+    expect(errors).toEqual([]);
+    expect(entries).toEqual([
+      ["games_white", "white_user_id", "white_name", "0d"],
+      ["games_black", "black_user_id", "black_name", "0d"],
+    ]);
   });
 });
 

@@ -20,6 +20,7 @@ dpdp-kit is growing from a backend toolkit into a full-stack one: the same `dpdp
 | **0.7.0** | [`dpdp-kit init`](../audit/#start-with-init) writes a starter config from your schema; [children's data](../children/) (Section 9, Rules 10–12): guardian consent checked by your own `verifyGuardian()` and recorded, no tracking or targeted advertising, age and guardian consent screens for React and React Native; [inactivity erasure](../inactivity/) (Rule 8(1)–(2), Third Schedule) with the 48-hour warning; a `dpdp_subjects` table for per-person status |
 | **0.8.0** | [Supabase and plain SQL](../supabase/): `audit --schema` and `init` read `.sql` files; [`adultsOnly`](../children/#adults-only-services) for services that refuse anyone under 18; docs checked against the Gazette texts |
 | **0.9.0** | [Files in Supabase Storage and S3](../files/) erased with the person's data; [`erase: "rows"`](../erasure/#delete-whole-rows) for tables whose rows mean nothing without the person; consenting again stops an earlier erasure; the runtime in [Supabase Edge Functions](../supabase/#8-edge-functions) and Deno |
+| **0.10.0** | [`dpdp-kit check-deletion`](../audit/#check-what-deleting-an-account-does) shows what deleting an account does to your database, with no config; `init` maps [rows several people share](../erasure/#rows-two-people-share) once per person; `audit --schema` warns about unmapped tables linked to a person |
 
 ## Later
 

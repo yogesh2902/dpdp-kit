@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { audit, type Issue } from "./audit.js";
@@ -83,6 +84,28 @@ function moduleFiles(dir: string): string[] {
 }
 
 /**
+ * `dpdp-kit/drizzle`, which needs drizzle-orm. Run through npx in a project that hasn't installed
+ * dpdp-kit, this package sits in npx's cache, where drizzle-orm can't be found: then the copy the
+ * schema file itself uses is loaded.
+ */
+async function importDrizzle(schemaFile: string): Promise<typeof import("./drizzle.js")> {
+  try {
+    return await import("./drizzle.js");
+  } catch (err) {
+    let drizzle: string;
+    try {
+      const from = statSync(schemaFile).isDirectory() ? join(schemaFile, "index.js") : schemaFile;
+      drizzle = dirname(createRequire(from).resolve("drizzle-orm"));
+    } catch {
+      throw new Error("--schema reads a Drizzle schema, so drizzle-orm must be installed in this project.", { cause: err });
+    }
+    const { createJiti } = await import("jiti");
+    const jiti = createJiti(import.meta.url, { alias: { "drizzle-orm": drizzle }, tryNative: false, fsCache: false });
+    return (await jiti.import("./drizzle.js")) as typeof import("./drizzle.js");
+  }
+}
+
+/**
  * Load a schema module, or every module in a folder, and read its tables: Mongoose models it
  * exports, or else Drizzle tables.
  */
@@ -96,12 +119,7 @@ export async function loadDrizzleSchema(file: string): Promise<Schema> {
   const { mongooseSchema } = await import("./mongodb.js");
   const mongoose = mongooseSchema(mod);
   if (mongoose.tables.length > 0) return mongoose;
-  let drizzleSchema: (m: Record<string, unknown>) => Schema;
-  try {
-    ({ drizzleSchema } = await import("./drizzle.js"));
-  } catch {
-    throw new Error("--schema reads a Drizzle schema, so drizzle-orm must be installed in this project.");
-  }
+  const { drizzleSchema } = await importDrizzle(file);
   const schema = drizzleSchema(mod);
   if (schema.tables.length === 0) {
     throw new Error(`${file} exports no Drizzle tables or Mongoose models. Point --schema at the file or folder that defines them.`);

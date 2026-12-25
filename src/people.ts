@@ -2,10 +2,13 @@
 // (`users`, `customers`) and, where the schema has them, foreign keys (`profiles.id` references
 // `auth.users`). Used by `dpdp-kit init` to find whose rows they are, and by the drift check.
 import { tokenize } from "./personal.js";
-import type { Schema, SchemaReference, SchemaTable } from "./schema-check.js";
+import type { Schema, SchemaColumn, SchemaReference, SchemaTable } from "./schema-check.js";
 
 /** Words for people. A table named for one holds people themselves: its own id is the subject. */
 export const PEOPLE_WORDS = new Set(["user", "customer", "member", "person", "people", "client", "subscriber", "patient", "student", "employee"]);
+
+/** `user_id`, `customerId`, `owner_user_id`, `student_id`: a column that says whose row it is. (`client_id` is too often an OAuth client.) */
+export const SUBJECT_WORDS = new Set([...[...PEOPLE_WORDS].filter((w) => w !== "client"), "owner"]);
 
 /** Columns that are a row's own id when the schema doesn't say which is the primary key. */
 export const ID_COLUMNS = new Set(["id", "_id"]);
@@ -107,4 +110,110 @@ export function personLinks(table: SchemaTable, people: ReadonlySet<string>, sch
     links.add(ref.columns[0]!);
   }
   return table.columns.map((c) => c.name).filter((n) => links.has(n));
+}
+
+/** The singular people word a table is named for: `users` and `org_users` → `user`. */
+function peopleWord(table: SchemaTable): string | undefined {
+  for (const n of tableNames(table)) {
+    const tokens = tokenize(n);
+    const last = tokens.length > 0 ? singular(tokens[tokens.length - 1]!) : undefined;
+    if (last && PEOPLE_WORDS.has(last)) return last;
+  }
+  return undefined;
+}
+
+/** `user_id`, `person`, `owner_user_id`: a column named for whose row it is. */
+const personNamed = (column: SchemaColumn) => tableNames(column).some((n) => tokenize(n).some((t) => SUBJECT_WORDS.has(singular(t))));
+
+/**
+ * Columns whose name says they hold a person's id, foreign key or not: `orders.user_id`,
+ * `customerId`, `white_user_id`. The shortest names come first; `word` is the person word.
+ */
+export function namedLinks(table: SchemaTable): { column: SchemaColumn; word: string }[] {
+  return table.columns
+    .map((column) => ({ column, tokens: tableNames(column).map(tokenize).find((t) => t.length >= 2 && t[t.length - 1] === "id" && SUBJECT_WORDS.has(t[t.length - 2]!)) }))
+    .filter((x) => x.tokens !== undefined)
+    .sort((a, b) => a.tokens!.length - b.tokens!.length)
+    .map(({ column, tokens }) => ({ column, word: tokens![tokens!.length - 2]! }));
+}
+
+/**
+ * What a link's name says besides "a person's id": `white_user_id` → `white`, `faculty_id` →
+ * `faculty`, `score_overridden_by` → `score overridden by`. Empty for `user_id` and `owner_id`:
+ * those are whose row it is.
+ */
+export function linkRole(column: SchemaColumn): string[] {
+  const tokens = tokenize(column.name);
+  while (tokens.length > 0 && ROLELESS.has(singular(tokens[tokens.length - 1]!))) tokens.pop();
+  return tokens;
+}
+const ROLELESS = new Set([...SUBJECT_WORDS, "id", "uid", "uuid", "account", "profile"]);
+
+/**
+ * Which of a row's people a column is about, when the row points at several: the link whose role
+ * starts the column's name (`white_name` goes with `white_user_id`), else the link with no role
+ * (`user_id`), else undefined: the names don't say.
+ */
+export function aboutWhom(column: SchemaColumn, links: readonly SchemaColumn[]): { link: SchemaColumn; byRole: boolean } | undefined {
+  const tokens = tokenize(column.name);
+  const roles = links.map((link) => ({ link, role: linkRole(link) }));
+  const [match] = roles
+    .filter(({ role }) => role.length > 0 && role.length < tokens.length && role.every((t, i) => tokens[i] === t))
+    .sort((a, b) => b.role.length - a.role.length);
+  if (match) return { link: match.link, byRole: true };
+  const owner = roles.find(({ role }) => role.length === 0);
+  return owner ? { link: owner.link, byRole: false } : undefined;
+}
+
+/** Whose rows a table holds, as `subjectOf()` finds it. */
+export interface Subject {
+  column?: SchemaColumn;
+  /** Other columns that point at a person too. */
+  others?: SchemaColumn[];
+  todo?: string;
+}
+
+/**
+ * The column that says whose row it is:
+ * - a foreign key to a people table: `users`, a people table the schema doesn't define (Supabase's
+ *   `auth.users`), or a table whose primary key references one of those (`profiles.id` →
+ *   `auth.users`). With several, one named for a person (`user_id`, `person`) wins, then the
+ *   primary key, and the plan says to check it;
+ * - else a column named for a person, `user_id` or `customerId`;
+ * - else, for a people table, its own id. A people table that links to another (`customers.user_id`
+ *   when there's a `users` table) takes the link: erasure looks the person up by it.
+ */
+export function subjectOf(table: SchemaTable, people: ReadonlySet<string>, schema: Schema): Subject {
+  const isPeople = people.has(table.name);
+  const column = (name: string) => table.columns.find((c) => c.name === name)!;
+  const links = personLinks(table, people, schema).map(column);
+  const rank = (c: SchemaColumn) => (personNamed(c) ? 2 : 0) + (c.primaryKey ? 1 : 0);
+  const byRank = [...links].sort((a, b) => rank(b) - rank(a));
+  const named = namedLinks(table).filter((x) => !links.includes(x.column));
+  if (byRank[0]) {
+    const others = byRank.slice(1).map((c) => c.name);
+    if (others.length === 0) return { column: byRank[0] };
+    const all = [byRank[0].name, ...others].join(", ");
+    return {
+      column: byRank[0],
+      others: byRank.slice(1),
+      todo:
+        `${table.name} has ${byRank.length} columns pointing at a person (${all}). Check subject is the one whose data these rows are: ` +
+        `a person's rows are found by subject alone, so rows that point at them only through ${others.join(" or ")} aren't in their access or erasure requests. ` +
+        `Deleting the account deletes these rows for everyone; to keep them, see https://dpdp-kit.js.org/docs/erasure/#rows-two-people-share`,
+    };
+  }
+  if (isPeople) {
+    // A people table named for a link to another people table here: customers.user_id, with a users table.
+    const otherWords = new Set(
+      schema.tables
+        .filter((p) => p !== table && isPeopleTable(p) && tableNames(p).some((n) => tokenize(n).length === 1))
+        .map(peopleWord),
+    );
+    const toOther = named.find((l) => otherWords.has(l.word))?.column;
+    if (toOther) return { column: toOther };
+    const own = table.columns.find((c) => c.primaryKey && table.columns.filter((x) => x.primaryKey).length === 1) ?? table.columns.find((c) => tableNames(c).some((n) => ID_COLUMNS.has(n)));
+    if (own) return { column: own };
+  }
+  return named[0] ? { column: named[0].column } : {};
 }

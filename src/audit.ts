@@ -32,6 +32,7 @@ export interface Issue {
     | "unknown-table"
     | "unknown-column"
     | "unmapped-personal-column"
+    | "unmapped-linked-table"
     | "stale-not-personal"
     | "grievance-response-too-long"
     | "invalid-request-type"

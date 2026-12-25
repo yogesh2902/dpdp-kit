@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+**Will deleting an account really work?** One new command answers that from your schema, with no config: `npx dpdp-kit check-deletion`.
+
+### Added
+
+- **`dpdp-kit check-deletion` shows what your database does when a person's account is deleted.** It reads your Drizzle, Prisma or SQL schema and lists foreign keys that make the deletion fail (`RESTRICT`, or no `ON DELETE` at all), personal data that stays behind (`ON DELETE SET NULL` next to a copied name), other people's rows that `CASCADE` may take too, and rows with no foreign key. It changes nothing and needs no install. `--strict` exits 1 when there's a problem. It can't see your code, so rows you already erase first are listed too. From code: `checkDeletion(schema)`. [Docs](https://dpdp-kit.js.org/docs/audit/#check-what-deleting-an-account-does).
+- **`audit --schema` warns about tables whose rows belong to a person but aren't in the data map**, such as `wallets` with `user_id` and `balance` (`unmapped-linked-table`). Without this, a table added later went missing from access and erasure requests. Map it, or add `"wallets.*"` to `notPersonal`. The warning doesn't fail `--strict` in 0.10.
+
+### Fixed
+
+- **`init` maps rows that several people share once per person.** A game with `white_user_id`, `white_name`, `black_user_id` and `black_name` became one entry for the white player: deleting them deleted the opponent's game, and the black player's name was never erased. Now it's `games_white` and `games_black`, each erasing its own player's columns and keeping the row. The same goes for `reviewed_by_name` next to `reviewed_by`. If the column names don't say whose they are, or `ON DELETE CASCADE` deletes the row anyway, it's still one entry with a TODO. [Docs](https://dpdp-kit.js.org/docs/erasure/#rows-two-people-share).
+- **`npx dpdp-kit init` reads a Drizzle schema before dpdp-kit is installed.** It used to say `drizzle-orm` was missing when it wasn't.
+- `audit --schema` no longer reports `held-rows-cascade` when another entry for the same table says its rows go with that person.
+
+### Upgrading from 0.9.3
+
+There's no database migration and no change to the API. Expect new `unmapped-linked-table` warnings. If you started your config with `init`, look for a table with two people in it that's mapped once, or run `npx dpdp-kit init --stdout` to see the new draft; your config isn't touched.
+
 ## 0.9.3
 
 **If you started your config with `init`, check what it left out.** Tables that belong to a person could be missing from the draft, and so from their access and erasure requests.

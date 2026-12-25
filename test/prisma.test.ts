@@ -84,7 +84,7 @@ describe("prismaSchema", () => {
         { name: "balance", notNull: true, type: "number", sqlType: "numeric(10, 2)" },
       ],
     });
-    expect(schema.tables[1]).toEqual({ name: "MemberStats", columns: [{ name: "member_id", key: "memberId", notNull: true, type: "number", sqlType: "integer" }] });
+    expect(schema.tables[1]).toEqual({ name: "MemberStats", view: true, columns: [{ name: "member_id", key: "memberId", notNull: true, type: "number", sqlType: "integer" }] });
 
     const cfg = defineConfig({
       fiduciary: { name: "Acme", grievanceUrl: "/g", dpo: "privacy@acme.example" },
