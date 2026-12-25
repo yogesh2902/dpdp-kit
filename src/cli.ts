@@ -1,15 +1,20 @@
 #!/usr/bin/env node
 import { runInit } from "./init.js";
 import { runAudit, runEvidence, runSafeguards } from "./run-audit.js";
+import { runDeletionCheck } from "./run-deletion.js";
 
 const HELP = `dpdp-kit — DPDP Act tooling for Node.js
 
 Usage:
+  dpdp-kit check-deletion [--schema <file>] [--strict]
   dpdp-kit init [--schema <file>] [--out <file>] [--stdout] [--force]
   dpdp-kit audit [--config <file>] [--schema <file>] [--strict] [--format text|github]
   dpdp-kit safeguards [--config <file>] [--strict]
   dpdp-kit evidence [--config <file>] [--static] [--format markdown|json] [--out <file>]
   dpdp-kit <command> --help
+
+  check-deletion shows what your database does when an account is deleted: foreign keys that make it
+  fail, personal data that stays behind, and other people's rows that go too. It needs no config.
 
   init writes a starter dpdp.config.ts from your schema: personal-looking columns mapped to one
   purpose, with TODOs where you have to decide. Without --schema it looks for prisma/schema.prisma,
@@ -42,7 +47,7 @@ Options:
 
 const [command, ...rest] = process.argv.slice(2);
 
-const commands: Record<string, typeof runAudit> = { init: runInit, audit: runAudit, safeguards: runSafeguards, evidence: runEvidence };
+const commands: Record<string, typeof runAudit> = { init: runInit, "check-deletion": runDeletionCheck, audit: runAudit, safeguards: runSafeguards, evidence: runEvidence };
 const run = command !== undefined && Object.hasOwn(commands, command) ? commands[command] : undefined;
 
 if (run) {

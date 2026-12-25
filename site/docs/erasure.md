@@ -96,6 +96,8 @@ ratings: {
 
 ## Rows two people share
 
+`init` writes these entries for you where the column names say whose each one is (since 0.10).
+
 A game has two players, and a chat message has a sender and a receiver. Deleting an account deletes the rows whose `subject` is that person, so the other player would lose the game too. To keep the row and erase only the leaving person's part, map the table once per person, with a `legalHold` that ends at once and anonymises:
 
 ```ts

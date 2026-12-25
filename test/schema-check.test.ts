@@ -120,6 +120,42 @@ describe("checkSchema rules", () => {
   });
 });
 
+describe("checkSchema: tables whose rows belong to a person", () => {
+  const table = (name: string, ...columns: string[]) => ({ name, columns: columns.map((c) => ({ name: c })) });
+  const schema: Schema = {
+    tables: [
+      table("users", "id", "email"),
+      { ...table("wallets", "id", "holder", "balance"), references: [{ columns: ["holder"], table: "users" }] },
+      table("orders", "id", "user_id", "total"),
+      table("leads", "id", "user_id", "phone"),
+      table("rates", "id", "rate"),
+      table("dpdp_requests", "id", "user_id"),
+    ],
+  };
+  const cfg = (notPersonal: string[] = []): DpdpConfig<string> => ({
+    fiduciary: { name: "X", grievanceUrl: "/g" },
+    purposes: { account: { basis: "legitimate-use", retain: "while-active" } },
+    data: { users: { table: "users", subject: "id", fields: { email: { category: "contact", purposes: ["account"] } } } },
+    notPersonal,
+    minimumRetention: "1y",
+  });
+
+  it("warns about each one nobody mapped, once", () => {
+    const issues = checkSchema(cfg(), schema);
+    expect(codes(issues)).toEqual([
+      "warning:unmapped-linked-table:schema.wallets",
+      "warning:unmapped-linked-table:schema.orders",
+      "error:unmapped-personal-column:schema.leads.phone", // says it already
+    ]);
+    expect(issues[0]).toMatchObject({ since: "0.10", message: expect.stringContaining("(holder)") });
+    expect(issues[0]!.message).toContain('add "wallets.*" to `notPersonal`');
+  });
+
+  it("is quiet once the table is in notPersonal", () => {
+    expect(codes(checkSchema(cfg(["wallets.*", "orders.*", "leads.*"]), schema))).toEqual([]);
+  });
+});
+
 describe("checkSchema: erase settings against the columns", () => {
   it("catches erasures the column can't take, before they fail a year later", async () => {
     const { pgTable, text, integer, boolean } = await import("drizzle-orm/pg-core");

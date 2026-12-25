@@ -1,7 +1,45 @@
 ---
 title: Audit and CI
-description: Start a config from your schema, then fail the build when the data map is wrong or drifts from your database.
+description: See what deleting an account does to your database, start a config from your schema, then fail the build when the data map is wrong or drifts.
 ---
+
+## Check what deleting an account does
+
+New in 0.10. Before you write any config, see what your database does when a person's account is deleted:
+
+```bash
+npx dpdp-kit check-deletion                                  # finds the schema itself
+npx dpdp-kit check-deletion --schema supabase/migrations     # or say where it is
+```
+
+```
+Read 4 table(s) from supabase/migrations.
+
+When a row in users is deleted:
+
+✖ The deletion can fail
+    - reviews.faculty_id references users (ON DELETE RESTRICT), so deleting a users row fails while
+      reviews rows point at it
+  → Delete or clean up these rows first, or change the foreign key: CASCADE if they should go too,
+    SET NULL (on a column that allows it) if they must stay.
+
+✖ Personal data stays after the account is gone
+    - games.white_user_id is set to NULL and white_name stays
+    - games.black_user_id is set to NULL and black_name stays
+  → Erase these columns first and delete the account last, in one transaction. Afterwards nothing
+    says whose the rows were.
+```
+
+It reads the same schemas as [`init`](#start-with-init), changes nothing, and doesn't need dpdp-kit installed. SQL and Prisma files are only read. A Drizzle or Mongoose schema is code, so it's loaded, as the other commands do.
+
+- **✖ goes wrong unless your code prevents it**: foreign keys that block the deletion, and personal columns left in rows whose link is cleared.
+- **⚠ depends on what the rows mean**: rows of someone else's that `ON DELETE CASCADE` takes too, rows that point at a person with no foreign key, and personal data with nothing that says whose it is.
+- **It can't see your code.** If you already erase those rows before the account, the line is still there. It also goes by column names, so it misses personal data in free text or JSON, and it doesn't look at files or other services.
+- SQLite follows foreign keys only when `PRAGMA foreign_keys` is on, and MongoDB has none, so there every linked collection is listed as one your code must cover.
+
+It reports and exits 0. In CI, `--strict` exits 1 when there's a ✖. From code, `checkDeletion(schema)` returns the findings, and `formatDeletionReport()` this text.
+
+To have the deletion done for you, in the right order and with proof, map the data and use [`dpdp.erasure.deleteAccount()`](../erasure/).
 
 ## Start with init
 
@@ -16,7 +54,7 @@ Without `--schema` it looks, in order, for `prisma/schema.prisma` or a `prisma/s
 
 A table's own `id` is whose row it is for tables named for people (`users`, `customers`). A table that links to another people table uses the link instead: `project_members.user_id`, or `customers.user_id` when there's a `users` table. A foreign key to a people table outside the schema counts too, so a Supabase `profiles` table whose `id` references `auth.users` uses `id`.
 
-New in 0.8, `init` follows foreign keys through tables that extend a people table one to one. A table whose primary key references a people table's primary key is a people table too: `profiles` above, and `private_profiles` when its `id` references `profiles (id)`. Then any column whose foreign key points at one of them says whose rows they are, whatever it's called: `spots.created_by` or `spot_fixes.sent_by`, referencing `profiles (id)`. When a table has more than one, a column named for a person (`user_id`, `person`) wins, then the primary key, then the first column, and a TODO above `subject` says to check it. In a `reports` table with `reporter_id` and `user_id`, the draft picks `user_id`, and the TODO notes that a person's rows are found by `subject` alone, so reports they only sent, through `reporter_id`, aren't in their access or erasure requests.
+New in 0.8, `init` follows foreign keys through tables that extend a people table one to one. A table whose primary key references a people table's primary key is a people table too: `profiles` above, and `private_profiles` when its `id` references `profiles (id)`. Then any column whose foreign key points at one of them says whose rows they are, whatever it's called: `spots.created_by` or `spot_fixes.sent_by`, referencing `profiles (id)`. When a table has more than one, and column names say whose each is, the table is mapped once per person (since 0.10): `games_white` by `white_user_id` with `white_name`, and `games_black` by `black_user_id` with `black_name`, so [each one's deletion keeps the other's row](../erasure/#rows-two-people-share). Otherwise a column named for a person (`user_id`, `person`) wins, then the primary key, then the first column, and a TODO above `subject` says to check it. In a `reports` table with `reporter_id` and `user_id`, the draft picks `user_id`, and the TODO notes that a person's rows are found by `subject` alone, so reports they only sent, through `reporter_id`, aren't in their access or erasure requests.
 
 When the schema references Supabase's `auth.users`, the draft also has a commented example mapping its `email` and `phone`, which Supabase keeps for sign-in. Your SQL doesn't create that table, so the audit can't see its columns or warn about them: map the ones you hold.
 
@@ -24,7 +62,7 @@ The draft maps every column whose name looks personal, the same way the [drift c
 
 - **One purpose to start**, `account`, with `basis: "consent"` and a TODO description. Which purposes you have, and whether each rests on consent or a legitimate use, is your company's decision. Split it up and change it.
 - **Whose rows they are.** A users, customers or members table uses its own `id`. Other tables use a `user_id`, `customer_id`, `member_id` or `owner_id` column, or a foreign key to the users table. A table with personal columns and none of these is left commented out with a TODO.
-- **Tables it can't map by itself** (since 0.9.3). A table can belong to a person without a column name that looks personal, like `wallets` with `user_id` and `balance`. A TODO under `data` lists each one, with the column that says whose rows they are and what else it holds. Map them yourself, or they'll be missing from the person's access and erasure requests: the audit goes by column names too, so it won't warn about them. Only tables that point at a person directly are listed, so look for ones that don't, such as `order_items` through `orders`.
+- **Tables it can't map by itself** (since 0.9.3). A table can belong to a person without a column name that looks personal, like `wallets` with `user_id` and `balance`. A TODO under `data` lists each one, with the column that says whose rows they are and what else it holds. Map them yourself, or they'll be missing from the person's access and erasure requests. `audit --schema` warns about each until you do (since 0.10). Only tables that point at a person directly are listed, so look for ones that don't, such as `order_items` through `orders`.
 - **Clear cases** (phone, email, Aadhaar, date of birth) are mapped with their category. Columns that are personal only sometimes, like `name` or `city`, are mapped with `// TODO: confirm`. In a table with no subject column they go in `notPersonal` with a TODO instead.
 - **Erase settings the column can take**, by the same check the audit runs: `"redact"` for a `NOT NULL` text column, a placeholder per person for a `NOT NULL` email, which is often `UNIQUE` too.
 - **`childSignal: true`** on date of birth and age columns.
@@ -78,6 +116,7 @@ npx dpdp-kit audit --schema supabase/migrations    # plain SQL: a .sql file, or 
 It checks both directions:
 
 - **New personal columns nobody mapped.** Columns are recognised by name: phone and email, Aadhaar, PAN, passport and voter ID, date of birth, names, addresses and PIN codes, UPI, IFSC and bank details, IP addresses and device IDs, health, biometric and location data. Clear cases are errors. Columns that are personal only sometimes, like `name`, `username` or `city`, or anything named for a company or branch, are warnings.
+- **Tables that belong to a person but aren't mapped** (since 0.10). `wallets` with `user_id` and `balance` has no personal-looking column, but its rows are still someone's (a warning). Map it, or add `"wallets.*"` to `notPersonal` if the rows say nothing about the person, such as `created_by` on a list of products.
 - **A data map that points at nothing.** Tables or columns that were renamed or dropped.
 - **Erase settings a column can't take.** Erasing a `NOT NULL` column to null, or writing text into a number column. If the whole row should go instead, set [`erase: "rows"`](../erasure/#delete-whole-rows) on the table. See [Erasure](../erasure/).
 - **Foreign keys that break a legal hold.** Account deletion deletes the person's rows but keeps held ones, like invoices kept for GST. A foreign key from the held table to the users table defeats that:

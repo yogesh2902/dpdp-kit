@@ -1,7 +1,8 @@
 import type { Issue } from "./audit.js";
 import { type DpdpConfig, type EraseWith, REDACTED, type TableDef } from "./config.js";
+import { durationMs, isDuration } from "./duration.js";
 import { planErasure } from "./erasure.js";
-import { deletionRank, peopleTables } from "./people.js";
+import { deletionRank, peopleTables, subjectOf } from "./people.js";
 import { guessPersonal, type PersonalGuess } from "./personal.js";
 import { tasksFromPlan } from "./retention.js";
 
@@ -39,6 +40,8 @@ export interface SchemaTable {
   name: string;
   /** The name in code, if different: a Prisma model name (`User` for `@@map("users")`). The data map may use either. */
   key?: string;
+  /** A view (Prisma's `view`): it shows other tables' rows, so there's nothing in it to erase. */
+  view?: boolean;
   columns: readonly SchemaColumn[];
   /** Foreign keys from this table. Used to check that legal holds survive account deletion. */
   references?: readonly SchemaReference[];
@@ -178,6 +181,7 @@ export function guessColumn(
  * Compare the data map with the real schema, both ways:
  * - columns that look personal but aren't in the data map (strong guesses are errors, weak ones
  *   warnings), so a new `phone` column can't ship without a purpose;
+ * - tables whose rows belong to a person but aren't in the data map (warnings);
  * - data map entries whose table or column no longer exists, so the map can't go stale.
  */
 export function checkSchema(config: DpdpConfig<string>, schema: Schema): Issue[] {
@@ -255,10 +259,12 @@ export function checkSchema(config: DpdpConfig<string>, schema: Schema): Issue[]
   for (const table of new Set(byName.values())) {
     if (table.name.startsWith(OWN_TABLE_PREFIX) || ignoredTables.has(table)) continue;
     const known = mapped.get(table.name) ?? [];
+    let flagged = false;
     for (const column of table.columns) {
       if (known.includes(column) || ignoredColumns.has(column)) continue;
       const guess = guessColumn(table, column, people, resolve);
       if (!guess) continue;
+      flagged = true;
       issues.push({
         level: guess.confidence === "strong" ? "error" : "warning",
         code: "unmapped-personal-column",
@@ -269,6 +275,20 @@ export function checkSchema(config: DpdpConfig<string>, schema: Schema): Issue[]
         ...(guess.since && guess.confidence === "weak" ? { since: guess.since } : {}),
       });
     }
+    // A table nobody mapped whose rows belong to a person: wallets, by user_id. Its columns (a
+    // balance) don't look personal, so nothing above said so.
+    if (flagged || table.view || mapped.has(table.name)) continue;
+    const { column: subject, others = [] } = subjectOf(table, people, schema);
+    if (!subject) continue;
+    issues.push({
+      level: "warning",
+      code: "unmapped-linked-table",
+      path: `schema.${table.name}`,
+      message:
+        `Its rows belong to a person (${[subject, ...others].map((c) => c.name).join(", ")}), but the table isn't in the data map, so they're missing from access and erasure requests. ` +
+        `Add it under \`data\`, or add "${table.name}.*" to \`notPersonal\` if the rows say nothing about the person.`,
+      since: "0.10",
+    });
   }
 
   // 4. Deleting an account mustn't delete held rows, or lose track of rows still to be erased.
@@ -351,6 +371,10 @@ function checkAccountReferences(config: DpdpConfig<string>, byName: Map<string, 
       const plain = `Drop the foreign key and keep ${ref.columns.join(", ")} as a plain, indexed column, so the ${held.name} rows outlive the account.`;
       const onDelete = ref.onDelete ?? "no action";
       if (onDelete === "cascade") {
+        // interview_sessions goes with user_id, as its own entry says. This entry only covers what's
+        // about reviewed_by, and keeps nothing for longer.
+        const goesWith = isDuration(hold.keep) && durationMs(hold.keep) === 0 && entries.some(([, d]) => !d.legalHold && byName.get(d.table) === held && ref.columns.length === 1 && matches(held.columns.find((c) => c.name === ref.columns[0])!, d.subject));
+        if (goesWith) continue;
         issues.push({
           level: "error",
           code: "held-rows-cascade",

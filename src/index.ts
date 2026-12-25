@@ -180,6 +180,7 @@ export { DpdpError, type DpdpErrorCode, SeqConflictError } from "./errors.js";
 export { type AccessLogOptions, CONSENT_REQUIRED_BODY, type GuardOptions } from "./guard.js";
 export { isNoticeLanguage, NOTICE_LANGUAGES, type NoticeLanguage } from "./languages.js";
 export { type Confidence, guessPersonal, type PersonalGuess, tokenize } from "./personal.js";
+export { checkDeletion, type DeletionCode, type DeletionFinding, type DeletionReport, formatDeletionReport } from "./deletion-check.js";
 export { checkSchema, type Schema, type SchemaColumn, type SchemaTable } from "./schema-check.js";
 export { sqlSchema } from "./sql-schema.js";
 export {

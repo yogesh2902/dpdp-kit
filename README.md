@@ -22,6 +22,12 @@ npx dpdp-kit audit --schema prisma/schema.prisma   # or src/db/schema.ts, src/mo
 2. **Write a starter config.** `init` finds your schema and maps every column that looks personal to one purpose, with a TODO wherever only you can decide. It won't overwrite an existing config.
 3. **Audit it.** The draft passes with no errors. The warnings left (grievance contact, DPO, security safeguards) are your to-do list.
 
+Not ready to install anything? See what your database does when a user's account is deleted, from the schema alone (new in 0.10):
+
+```bash
+npx dpdp-kit check-deletion   # foreign keys that block it, names left behind, other people's rows that go too
+```
+
 Then fail any pull request that adds personal data with no purpose. Add this to a workflow that checks out your code and sets up Node.js:
 
 ```yaml
@@ -637,6 +643,7 @@ Section 6(10) puts the burden on you: if consent is questioned in a proceeding, 
 | **v0.7.0** | **`dpdp-kit init`** writes a starter config from your schema; **children's data** (Section 9, Rules 10–12): guardian consent checked by your own `verifyGuardian()`, no tracking or targeted advertising, age and guardian screens for React and React Native; **inactivity erasure** (Rule 8(1)–(2), Third Schedule) with the 48-hour warning; a `dpdp_subjects` table for per-person status |
 | **v0.8.0** | **Supabase and plain SQL**: `audit --schema` and `init` read `.sql` files, and a [Supabase guide](https://dpdp-kit.js.org/docs/supabase/); **`adultsOnly`** for services that refuse anyone under 18; docs checked against the Gazette texts |
 | **v0.9.0** | **Files in Supabase Storage and S3** erased with the person's data; **`erase: "rows"`** for tables whose rows mean nothing without the person; consenting again stops an earlier erasure; the runtime in **Supabase Edge Functions** and Deno |
+| **v0.10.0** | **`dpdp-kit check-deletion`**: what deleting an account does to your database, with no config; `init` maps rows several people share once per person; `audit --schema` warns about unmapped tables linked to a person |
 | later | Erasure in caches, search indexes and logs, Consent Manager interop (Sections 6(7)–6(9), Rule 4) |
 
 ## When the Rules apply

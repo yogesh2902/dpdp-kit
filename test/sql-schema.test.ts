@@ -312,6 +312,7 @@ describe("tables Supabase manages", () => {
     expect(schema.schemas).toEqual(["public", "private"]);
     expect(codes(checkSchema({ ...base, notPersonal: [], data: { x: { table: "private.users", subject: "id", fields: {} } } } as unknown as DpdpConfig<string>, schema))).toEqual([
       "error:unknown-table:data.x.table",
+      "warning:unmapped-linked-table:schema.users",
     ]);
   });
 

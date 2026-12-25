@@ -3,6 +3,8 @@ title: Quick start
 description: From install to a passing audit and your first consent record, in five steps.
 ---
 
+Want a look before you install? `npx dpdp-kit check-deletion` shows [what deleting an account does](../audit/#check-what-deleting-an-account-does) to your database, from the schema alone.
+
 ## 1. Install
 
 ```bash

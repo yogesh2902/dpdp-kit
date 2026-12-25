@@ -182,7 +182,7 @@ export function prismaSchema(text: string): Schema {
     }
     for (const column of columns) if (compositeId.includes(column.key ?? column.name)) column.primaryKey = true;
     tableOf.set(block.name, tableName);
-    tables.push({ name: tableName, ...(tableName === block.name ? {} : { key: block.name }), columns });
+    tables.push({ name: tableName, ...(tableName === block.name ? {} : { key: block.name }), ...(block.kind === "view" ? { view: true } : {}), columns });
   }
   for (const r of relations) {
     const table = tables.find((t) => (t.key ?? t.name) === r.model);
