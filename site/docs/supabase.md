@@ -125,6 +125,8 @@ export const dpdp = createDpdp({
 });
 ```
 
+Don't delete files with SQL: [Supabase refuses](https://github.com/supabase/storage/blob/master/migrations/tenant/0055-prevent-direct-deletes.sql) `DELETE FROM storage.objects`, so a function that also deletes the account fails as a whole. `npx dpdp-kit check-deletion` finds such functions in your migrations (since 0.10).
+
 Without the runtime, delete the files yourself before you delete the account: list the person's folder and remove what's in it, nested folders too. See [Files in storage](../files/).
 
 ## 7. The runtime on Supabase Postgres

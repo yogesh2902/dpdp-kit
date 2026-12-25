@@ -49,6 +49,8 @@ export interface InitPlan {
   tables: InitTable[];
   /** Tables linked to a person that `init` can't map by itself. The draft lists them in a TODO. */
   unmapped: InitUnmappedTable[];
+  /** Tables that belong to a person only through another: `order_items` through `orders`. The data map can't hold them. */
+  indirect: { table: SchemaTable; through: string }[];
   /** `notPersonal` entries, for columns in tables with no subject column. */
   notPersonal: string[];
   /** The schema links to Supabase's `auth.users`, which holds sign-in emails and phone numbers. */
@@ -128,7 +130,7 @@ export function planInit(schema: Schema): InitPlan {
   const tables = schema.tables.filter((t) => !t.name.startsWith(OWN_TABLE_PREFIX));
   const people = peopleTables(schema);
   const { resolve } = tableIndex(schema);
-  const plan: InitPlan = { tables: [], unmapped: [], notPersonal: [] };
+  const plan: InitPlan = { tables: [], unmapped: [], indirect: [], notPersonal: [] };
   if (!tableIndex(schema).byName.has("auth.users") && schema.tables.some((t) => t.references?.some((r) => r.table === "auth.users"))) plan.authUsers = true;
   const isLinked = (name: string) => {
     const target = tableIndex(schema).byName.get(name);
@@ -149,6 +151,14 @@ export function planInit(schema: Schema): InitPlan {
     }
     if (fields.length === 0) {
       if (subject && !table.view) plan.unmapped.push({ table, links: [subject, ...others] });
+      else if (!table.view) {
+        // Not products by created_by: that says who added the row, not whose it is.
+        const parent = table.references?.map((r) => tableIndex(schema).byName.get(r.table)).find((t) => {
+          const whose = t && t !== table && !people.has(t.name) ? subjectOf(t, people, schema).column : undefined;
+          return whose !== undefined && linkRole(whose).at(-1) !== "by";
+        });
+        if (parent) plan.indirect.push({ table, through: parent.name });
+      }
       continue;
     }
     const shared = people.has(table.name) ? undefined : splitShared(table, found, fields, isLinked);
@@ -287,6 +297,14 @@ function renderConfig(plan: InitPlan, options: InitOptions): string {
       `    // the rows mean nothing without the person, use erase: "rows". audit --schema warns about each`,
       `    // until it's mapped, or listed in notPersonal as "table.*".`,
       ...indent(plan.unmapped.flatMap(unmappedLines), "    "),
+    );
+  }
+  if (plan.indirect.length > 0) {
+    out.push(
+      `    // TODO: these tables have no column with the person's id, so they can't be mapped: they belong to`,
+      `    // someone through another table. Add them to what you send for an access request yourself, and`,
+      `    // use ON DELETE CASCADE so they go when the other table's rows do:`,
+      ...plan.indirect.map((t) => `    // - ${t.table.name}, through ${t.through}`),
     );
   }
   for (const t of unlinked) {

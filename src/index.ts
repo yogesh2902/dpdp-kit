@@ -209,6 +209,7 @@ export {
   type TaskStatus,
   type TaskStore,
 } from "./records.js";
+export type { ErasureCheck, LeftBehind } from "./erasure-check.js";
 export {
   type ProcessorHookInput,
   type ProcessorHooks,

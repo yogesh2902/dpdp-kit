@@ -264,13 +264,40 @@ jobs:
           working-directory: .action-sample
           schema: schema-drift.ts
 
+      - name: Deletion check reports without failing
+        id: deletion
+        uses: ./
+        with:
+          working-directory: .action-sample
+          check: deletion
+          schema: schema-deletion.ts
+
+      - name: Both checks, strict, fail
+        id: both
+        continue-on-error: true
+        uses: ./
+        with:
+          working-directory: .action-sample
+          check: all
+          schema: schema-deletion.ts
+          strict: true
+
       - name: Check the outcomes
         env:
           CLEAN_ERRORS: ${{ steps.clean.outputs.errors }}
           DRIFT_OUTCOME: ${{ steps.drift.outcome }}
           DRIFT_ERRORS: ${{ steps.drift.outputs.errors }}
+          DELETION_PROBLEMS: ${{ steps.deletion.outputs.problems }}
+          DELETION_ERRORS: ${{ steps.deletion.outputs.errors }}
+          BOTH_OUTCOME: ${{ steps.both.outcome }}
+          BOTH_PROBLEMS: ${{ steps.both.outputs.problems }}
         run: |
           echo "clean errors=$CLEAN_ERRORS, drift outcome=$DRIFT_OUTCOME, drift errors=$DRIFT_ERRORS"
           test "$CLEAN_ERRORS" = "0"
           test "$DRIFT_OUTCOME" = "failure"
           test "$DRIFT_ERRORS" = "1"
+          echo "deletion problems=$DELETION_PROBLEMS errors=$DELETION_ERRORS, both outcome=$BOTH_OUTCOME problems=$BOTH_PROBLEMS"
+          test "$DELETION_PROBLEMS" = "1"
+          test "$DELETION_ERRORS" = "0"
+          test "$BOTH_OUTCOME" = "failure"
+          test "$BOTH_PROBLEMS" = "1"

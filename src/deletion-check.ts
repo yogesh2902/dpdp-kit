@@ -2,7 +2,7 @@
 // from the schema's foreign keys. It needs no config, so it's a first look at a project.
 import { aboutWhom, linkRole, namedLinks, peopleTables, personLinks, subjectOf, tableIndex, tableNames } from "./people.js";
 import { type PersonalGuess, tokenize } from "./personal.js";
-import { guessColumn, OWN_TABLE_PREFIX, type Schema, type SchemaColumn, type SchemaReference, type SchemaTable } from "./schema-check.js";
+import { guessColumn, isLoginIdentifier, OWN_TABLE_PREFIX, type Schema, type SchemaColumn, type SchemaReference, type SchemaTable } from "./schema-check.js";
 
 export type DeletionCode =
   /** A foreign key makes the database refuse the deletion. */
@@ -14,7 +14,11 @@ export type DeletionCode =
   /** Rows point at a person by a column with no foreign key, so the database leaves them. */
   | "rows-not-linked"
   /** Personal data in a table with nothing that says whose it is. */
-  | "no-link-to-person";
+  | "no-link-to-person"
+  /** A database function deletes stored files with SQL, which Supabase refuses. */
+  | "storage-sql-delete"
+  /** Files in Supabase Storage stay when the account goes. */
+  | "files-left-behind";
 
 export interface DeletionFinding {
   /** `error`: goes wrong unless your code prevents it. `warning`: depends on what the rows mean. */
@@ -150,12 +154,27 @@ export function checkDeletion(source: Schema): DeletionReport {
       const strong = personal.filter((x) => x.guess.confidence === "strong").map((x) => x.column.name);
       if (named.length > 0) add("warning", "rows-not-linked", `${table.name}.${named.map((c) => c.name).join(", ")}`, strong.length > 0 ? `has no foreign key, and the rows hold ${list(strong)}` : "has no foreign key");
       else if (strong.length > 0) add("warning", "no-link-to-person", table.name, `holds ${list(strong)}`);
+      else if (table.columns.some((c) => isLoginIdentifier(table, c))) add("warning", "no-link-to-person", table.name, "keeps the email address or phone number each login code was sent to, in identifier");
     } else if (people.has(table.name) && links.length === 0) {
       // customers.user_id next to a users table, with no foreign key.
       const subject = subjectOf(table, people, schema).column;
       if (subject && named.includes(subject) && !subject.primaryKey) add("warning", "rows-not-linked", `${table.name}.${subject.name}`, "has no foreign key");
     }
   }
+  if (schema.supabaseStorage && people.size > 0) {
+    for (const f of schema.supabaseStorage.sqlDeletes) {
+      const files = f.tables.filter((t) => t.startsWith("storage."));
+      const account = f.tables.filter((t) => people.has(resolve(t)));
+      add(
+        account.length > 0 ? "error" : "warning",
+        "storage-sql-delete",
+        `${f.function}()`,
+        `deletes from ${list(files)}, which Supabase refuses, so the whole function fails${account.length > 0 ? " and the account isn't deleted" : ""}`,
+      );
+    }
+    add("warning", "files-left-behind", "storage.objects", "has no foreign key to auth.users in current Supabase projects, so files a person uploaded stay");
+  }
+
   // profiles goes with auth.users, so it isn't an account of its own.
   const cascadesFrom = (name: string) => (byName.get(name)?.references ?? []).some((r) => r.onDelete === "cascade" && resolve(r.table) !== name && people.has(resolve(r.table)));
   const roots = [...people].filter((t) => !cascadesFrom(t));
@@ -190,6 +209,14 @@ const KINDS: Record<DeletionCode, { title: string; fix: string }> = {
   "no-link-to-person": {
     title: "Personal data with nothing that says whose it is",
     fix: "Find these rows another way, such as by email, before the account goes.",
+  },
+  "storage-sql-delete": {
+    title: "A function deletes stored files with SQL",
+    fix: "Take that DELETE out of the function, and delete the files through the Storage API from your server before calling it. SQL would only remove the record of a file, not the file.",
+  },
+  "files-left-behind": {
+    title: "Stored files stay unless your code deletes them",
+    fix: "Delete the person's files through the Storage API, before the account goes.",
   },
 };
 

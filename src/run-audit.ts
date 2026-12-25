@@ -55,7 +55,7 @@ const escapeProperty = (text: string) => escapeData(text).replace(/:/g, "%3A").r
  * repository root (`GITHUB_WORKSPACE`).
  */
 export function formatGithubAnnotations(
-  issues: readonly Issue[],
+  issues: readonly (Partial<Issue> & Pick<Issue, "level" | "path" | "message">)[],
   files: { config: string; schema?: string | undefined },
   root: string,
 ): string {

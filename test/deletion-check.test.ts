@@ -183,6 +183,48 @@ describe("checkDeletion: other people's rows, and rows nothing links", () => {
   });
 });
 
+describe("checkDeletion: Supabase Storage", () => {
+  const PROFILES = "CREATE TABLE public.profiles (id uuid PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE);";
+  const fn = (body: string, name = "public.delete_account") => `CREATE OR REPLACE FUNCTION ${name}() RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN ${body} END; $$;`;
+  const BUCKET = "INSERT INTO storage.buckets (id, name) VALUES ('avatars', 'avatars');";
+
+  it("says files stay when the SQL sets up Storage, and nothing when it doesn't", () => {
+    expect(found(`${PROFILES} ${BUCKET}`)).toEqual(["warning:files-left-behind:storage.objects"]);
+    expect(found(`${PROFILES} CREATE POLICY "own files" ON storage.objects FOR DELETE USING (auth.uid()::text = owner_id);`)).toEqual(["warning:files-left-behind:storage.objects"]);
+    expect(found(`${PROFILES} -- storage.objects is not used`)).toEqual([]);
+    expect(found("CREATE TABLE public.profiles (id uuid PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE, storage text, objects text);")).toEqual([]);
+  });
+
+  it("finds a deletion function that Supabase will refuse, and one that isn't about accounts", () => {
+    const report = check(`${PROFILES} ${fn("-- files first\nDELETE FROM storage.objects WHERE owner = auth.uid(); DELETE FROM auth.users WHERE id = auth.uid();")}`);
+    expect(report.findings.map((f) => `${f.level}:${f.path} ${f.message}`)[0]).toBe(
+      "error:delete_account() deletes from storage.objects, which Supabase refuses, so the whole function fails and the account isn't deleted",
+    );
+    expect(found(`${PROFILES} ${fn("delete from only storage.objects where name like 'tmp/%';", "clean_tmp")}`)[0]).toBe("warning:storage-sql-delete:clean_tmp()");
+  });
+
+  it("goes by the function's last definition, and not by comments", () => {
+    const bad = fn("DELETE FROM storage.objects; DELETE FROM auth.users;");
+    const files = ["warning:files-left-behind:storage.objects"];
+    expect(found(`${PROFILES} ${BUCKET} ${bad} ${fn("DELETE FROM auth.users;")}`)).toEqual(files);
+    expect(found(`${PROFILES} ${BUCKET} ${bad} DROP FUNCTION IF EXISTS public.delete_account();`)).toEqual(files);
+    expect(found(`${PROFILES} ${BUCKET} ${fn("/* DELETE FROM storage.objects */ DELETE FROM auth.users;")}`)).toEqual(files);
+  });
+});
+
+describe("checkDeletion: login codes", () => {
+  it("knows better-auth's and Auth.js's tables, and leaves other identifiers alone", () => {
+    const table = (name: string, columns: string) => `${USERS} CREATE TABLE ${name} (${columns});`;
+    for (const sql of [
+      table("verification", "id text PRIMARY KEY, identifier text NOT NULL, value text NOT NULL, expires_at timestamptz"),
+      table('"VerificationToken"', "identifier text, token text, expires timestamptz"),
+      table("verification_token", "identifier text, token text, expires timestamptz"),
+    ]) expect(found(sql).map((f) => f.split(":").slice(0, 2).join(":"))).toEqual(["warning:no-link-to-person"]);
+    expect(found(table("devices", "id text PRIMARY KEY, identifier text, expires_at timestamptz"))).toEqual([]);
+    expect(found(table("verifications", "id text PRIMARY KEY, identifier text"))).toEqual([]); // no expiry: not a login code
+  });
+});
+
 describe("dpdp-kit check-deletion: the command", () => {
   const run = async (argv: string[], cwd: string) => {
     const lines: string[] = [];
@@ -221,6 +263,18 @@ describe("dpdp-kit check-deletion: the command", () => {
     expect(await run([], empty)).toMatchObject({ code: 1, out: expect.stringContaining("No schema found") });
     expect(await run(["--schema", "nope.sql"], empty)).toMatchObject({ code: 1, out: "Schema file not found: nope.sql" });
     expect(await run(["--stirct"], empty)).toMatchObject({ code: 1, out: expect.stringContaining("Unknown option --stirct for dpdp-kit check-deletion.") });
+  });
+
+  it("prints GitHub annotations: errors only when --strict makes them fail the check", async () => {
+    const dir = project(blocked);
+    const report = await run(["--format", "github"], dir);
+    expect(report.code).toBe(0);
+    expect(report.out).toMatch(/^::warning file=.*supabase\/migrations,title=dpdp-kit%3A posts.user_id::posts.user_id references users/m);
+    expect(report.out).not.toContain("::error");
+    const strict = await run(["--format", "github", "--strict"], dir);
+    expect(strict.code).toBe(1);
+    expect(strict.out).toMatch(/^::error file=/m);
+    expect(await run(["--format", "xml"], dir)).toMatchObject({ code: 1, out: expect.stringContaining("Unknown --format") });
   });
 
   it("reads a Drizzle schema too", async () => {

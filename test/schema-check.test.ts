@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { drizzleSchema } from "../src/drizzle.js";
-import { audit, checkSchema, type DpdpConfig, guessPersonal, type Schema } from "../src/index.js";
+import { audit, checkSchema, type DpdpConfig, guessPersonal, type Schema, sqlSchema } from "../src/index.js";
 import { config } from "./fixtures/config.js";
 import * as cleanSchema from "./fixtures/schema.js";
 import * as driftedSchema from "./fixtures/schema-drift.js";
@@ -153,6 +153,46 @@ describe("checkSchema: tables whose rows belong to a person", () => {
 
   it("is quiet once the table is in notPersonal", () => {
     expect(codes(checkSchema(cfg(["wallets.*", "orders.*", "leads.*"]), schema))).toEqual([]);
+  });
+});
+
+describe("checkSchema: tables that belong to a person through another", () => {
+  const cfg = (data: object = {}, notPersonal: string[] = []): DpdpConfig<string> => ({
+    fiduciary: { name: "X", grievanceUrl: "/g" },
+    purposes: { account: { basis: "legitimate-use", retain: "while-active" } },
+    data: {
+      users: { table: "users", subject: "id", fields: { email: { category: "contact", purposes: ["account"] } } },
+      orders: { table: "orders", subject: "user_id", fields: { address: { category: "contact", purposes: ["account"] } }, ...data },
+    } as DpdpConfig<string>["data"],
+    notPersonal,
+    minimumRetention: "1y",
+  });
+  const sql = (action: string, more = "") => sqlSchema(`
+    CREATE TABLE users (id text PRIMARY KEY, email text);
+    CREATE TABLE orders (id text PRIMARY KEY, user_id text REFERENCES users (id) ON DELETE CASCADE, address text);
+    CREATE TABLE order_items (id text PRIMARY KEY, order_id text REFERENCES orders (id) ${action}, quantity int); ${more}`);
+
+  it("warns when their rows would make erasing the mapped ones fail", () => {
+    for (const action of ["", "ON DELETE RESTRICT"]) {
+      expect(codes(checkSchema(cfg(), sql(action)))).toEqual(["warning:indirect-rows-block-erase:schema.order_items.order_id"]);
+    }
+    expect(checkSchema(cfg(), sql(""))[0]).toMatchObject({ since: "0.10" });
+  });
+
+  it("follows cascades further down", () => {
+    const notes = "CREATE TABLE item_notes (id text PRIMARY KEY, item_id text REFERENCES order_items (id));";
+    const [issue] = checkSchema(cfg(), sql("ON DELETE CASCADE", notes));
+    expect(issue).toMatchObject({ code: "indirect-rows-block-erase", path: "schema.item_notes.item_id" });
+    expect(issue!.message).toContain("erasing a person's orders rows fails while item_notes rows point at the order_items rows that go with them");
+  });
+
+  it("has nothing to say when they go too, are cut loose, are listed, or the rows are kept", () => {
+    expect(codes(checkSchema(cfg(), sql("ON DELETE CASCADE")))).toEqual([]);
+    expect(codes(checkSchema(cfg(), sql("ON DELETE SET NULL")))).toEqual([]);
+    expect(codes(checkSchema(cfg({}, ["order_items.*"]), sql("")))).toEqual([]);
+    expect(codes(checkSchema(cfg({ legalHold: { reason: "GST", keep: "8y", then: "anonymise" } }), sql(""))).filter((c) => c.includes("indirect"))).toEqual([]);
+    // A lookup table the orders point at is no one's.
+    expect(codes(checkSchema(cfg(), sql("ON DELETE CASCADE", "CREATE TABLE couriers (id text PRIMARY KEY, title text);")))).toEqual([]);
   });
 });
 

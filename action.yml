@@ -6,16 +6,20 @@ branding:
   color: green
 
 inputs:
+  check:
+    description: What to run. "audit" (the default) checks your data map and needs a config. "deletion" shows what deleting an account does to your database, and needs only a schema. "all" runs both. "deletion" and "all" need dpdp-kit 0.10 or later.
+    required: false
+    default: "audit"
   config:
     description: Config file. Default is dpdp.config.ts / .mts / .js / .mjs in working-directory.
     required: false
     default: ""
   schema:
-    description: Schema to check for drift. A Drizzle schema (src/db/schema.ts), a Prisma schema (prisma/schema.prisma, or a folder of .prisma files), a file that exports Mongoose models (src/models.ts), or SQL (a .sql file, or a folder such as supabase/migrations). Leave empty to skip the drift check.
+    description: Schema to check for drift. A Drizzle schema (src/db/schema.ts), a Prisma schema (prisma/schema.prisma, or a folder of .prisma files), a file that exports Mongoose models (src/models.ts), or SQL (a .sql file, or a folder such as supabase/migrations). Leave empty to skip the audit's drift check; the deletion check then looks for the schema itself.
     required: false
     default: ""
   strict:
-    description: Fail on warnings too ("true" or "false").
+    description: Fail on the audit's warnings too, and on problems the deletion check finds ("true" or "false").
     required: false
     default: "false"
   working-directory:
@@ -28,6 +32,9 @@ inputs:
     default: "latest"
 
 outputs:
+  problems:
+    description: Number of problems the deletion check found. Empty when it didn't run.
+    value: ${{ steps.audit.outputs.problems }}
   errors:
     description: Number of errors found.
     value: ${{ steps.audit.outputs.errors }}
@@ -42,6 +49,7 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
+        DPDP_CHECK: ${{ inputs.check }}
         DPDP_CONFIG: ${{ inputs.config }}
         DPDP_SCHEMA: ${{ inputs.schema }}
         DPDP_STRICT: ${{ inputs.strict }}
@@ -50,12 +58,14 @@ runs:
         # GitHub runs bash with -e; turn it off so a failing audit still writes outputs and the summary.
         # The audit's own exit code is passed through at the end.
         set +e -uo pipefail
-        args=(audit --format github)
-        [ -n "$DPDP_CONFIG" ] && args+=(--config "$DPDP_CONFIG")
-        [ -n "$DPDP_SCHEMA" ] && args+=(--schema "$DPDP_SCHEMA")
-        [ "$DPDP_STRICT" = "true" ] && args+=(--strict)
+        case "$DPDP_CHECK" in
+          audit | deletion | all) ;;
+          *)
+            echo "::error title=dpdp-kit::Unknown check \"$DPDP_CHECK\". Use audit, deletion or all."
+            exit 1
+            ;;
+        esac
 
-        # Prefer the version the project installed, so the config's own `import "dpdp-kit"` matches.
         if [ -x node_modules/.bin/dpdp-kit ]; then
           cmd=(node_modules/.bin/dpdp-kit)
         else
@@ -64,25 +74,47 @@ runs:
         fi
 
         out="$(mktemp)"
-        "${cmd[@]}" "${args[@]}" 2>&1 | tee "$out"
-        code=${PIPESTATUS[0]}
+        code=0
+        # run <heading> <arguments…>: print the report, and add it to the job summary
+        run() {
+          local heading="$1" one status
+          shift
+          one="$(mktemp)"
+          "${cmd[@]}" "$@" 2>&1 | tee "$one"
+          status=${PIPESTATUS[0]}
+          [ "$status" -ne 0 ] && code="$status"
+          cat "$one" >> "$out"
+          {
+            echo "### $heading"
+            if [ "$status" -eq 0 ] && ! grep -qE '^::(error|warning) ' "$one"; then
+              echo "No problems found."
+            else
+              echo "$(grep -c '^::error ' "$one") error(s), $(grep -c '^::warning ' "$one") warning(s)."
+            fi
+            echo
+            echo '```'
+            grep -v '^::' "$one"
+            echo '```'
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+        }
 
-        errors=$(grep -c '^::error ' "$out" || true)
-        warnings=$(grep -c '^::warning ' "$out" || true)
-        echo "errors=$errors" >> "$GITHUB_OUTPUT"
-        echo "warnings=$warnings" >> "$GITHUB_OUTPUT"
+        if [ "$DPDP_CHECK" != "deletion" ]; then
+          args=(audit --format github)
+          [ -n "$DPDP_CONFIG" ] && args+=(--config "$DPDP_CONFIG")
+          [ -n "$DPDP_SCHEMA" ] && args+=(--schema "$DPDP_SCHEMA")
+          [ "$DPDP_STRICT" = "true" ] && args+=(--strict)
+          run "DPDP audit" "${args[@]}"
+        fi
+        if [ "$DPDP_CHECK" != "audit" ]; then
+          args=(check-deletion --format github)
+          [ -n "$DPDP_SCHEMA" ] && args+=(--schema "$DPDP_SCHEMA")
+          [ "$DPDP_STRICT" = "true" ] && args+=(--strict)
+          run "Account deletion check" "${args[@]}"
+          problems=$(sed -nE 's/^([0-9]+) problem\(s\), .*/\1/p' "$out" | tail -1)
+          echo "problems=${problems:-0}" >> "$GITHUB_OUTPUT"
+        fi
 
-        {
-          echo "### DPDP audit"
-          if [ "$code" -eq 0 ] && [ "$errors" -eq 0 ] && [ "$warnings" -eq 0 ]; then
-            echo "No problems found."
-          else
-            echo "$errors error(s), $warnings warning(s)."
-          fi
-          echo
-          echo '```'
-          grep -v '^::' "$out"
-          echo '```'
-        } >> "$GITHUB_STEP_SUMMARY"
-
+        echo "errors=$(grep -c '^::error ' "$out")" >> "$GITHUB_OUTPUT"
+        echo "warnings=$(grep -c '^::warning ' "$out")" >> "$GITHUB_OUTPUT"
         exit "$code"

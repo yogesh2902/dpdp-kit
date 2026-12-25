@@ -6,7 +6,7 @@ import { runDeletionCheck } from "./run-deletion.js";
 const HELP = `dpdp-kit — DPDP Act tooling for Node.js
 
 Usage:
-  dpdp-kit check-deletion [--schema <file>] [--strict]
+  dpdp-kit check-deletion [--schema <file>] [--strict] [--format text|github]
   dpdp-kit init [--schema <file>] [--out <file>] [--stdout] [--force]
   dpdp-kit audit [--config <file>] [--schema <file>] [--strict] [--format text|github]
   dpdp-kit safeguards [--config <file>] [--strict]

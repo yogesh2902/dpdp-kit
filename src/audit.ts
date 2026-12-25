@@ -33,6 +33,7 @@ export interface Issue {
     | "unknown-column"
     | "unmapped-personal-column"
     | "unmapped-linked-table"
+  | "indirect-rows-block-erase"
     | "stale-not-personal"
     | "grievance-response-too-long"
     | "invalid-request-type"
