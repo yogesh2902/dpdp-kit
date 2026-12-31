@@ -10,6 +10,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const out = join(here, "dist");
 const SITE_URL = "https://dpdp-kit.js.org/";
 const REPO = "https://github.com/yogesh2902/dpdp-kit";
+const AUTHOR_URL = "https://yogeshbuilds.vercel.app";
 const pkg = JSON.parse(readFileSync(join(here, "../package.json"), "utf8"));
 
 const NAV = [
@@ -115,7 +116,7 @@ ${body}
 </main>
 <footer>
   <div class="wrap">
-    <span>${ICONS.shield.replace('width="22" height="22"', 'width="16" height="16"')} dpdp-kit ${esc(pkg.version)} · MIT or Apache 2.0 · Not legal advice</span>
+    <span>${ICONS.shield.replace('width="22" height="22"', 'width="16" height="16"')} dpdp-kit ${esc(pkg.version)} · MIT or Apache 2.0 · Not legal advice · Made by <a href="${AUTHOR_URL}">Yogesh Bansal</a></span>
     <nav aria-label="Footer">
       <a href="${base}docs/">Docs</a>
       <a href="${base}docs/law/">The law, mapped</a>
