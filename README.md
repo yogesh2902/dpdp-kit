@@ -672,6 +672,10 @@ Her review covers the citations and wording, not your app: whether an app is com
 
 Report a wrong or outdated reference as an issue. It's treated as a bug.
 
+## Author
+
+Made and maintained by [Yogesh Bansal](https://yogeshbuilds.vercel.app), a full-stack and React Native developer.
+
 ## Licence
 
 Licensed under either of
